@@ -170,12 +170,15 @@ impl Router {
             .fold(super::reload::CONFIG_POLL_INTERVAL, Duration::min)
     }
 
-    /// 到点了：接上加载好的模型、推进重排、键位提示停顿到点就弹出、看一眼配置文件。工人循环超时与 DLL 的 `Poll` 都会调。
+    /// 到点了：接上加载好的模型、推进重排、键位提示停顿到点就弹出、空闲时看一眼配置文件。工人循环超时与 DLL 的 `Poll` 都会调。
     pub fn tick(&mut self) {
         self.attach_loaded_model();
         self.advance_rescoring();
         self.advance_key_hint();
-        self.poll_config_reload();
+        // 正在组句时跳过磁盘目录扫描与配置热加载，避免在按键 / 轮询路径上阻塞单线程工人循环。
+        if self.engine.composition().is_empty() {
+            self.poll_config_reload();
+        }
     }
 
     /// 防抖到点就发请求；在等结果就收一次，收到了重查并重画当前页。

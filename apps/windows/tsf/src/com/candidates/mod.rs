@@ -458,7 +458,7 @@ fn lparam_point(lparam: LPARAM) -> POINT {
 /// 屏幕这一点落在哪个目标上。
 fn target_at(point: POINT) -> Option<paint::HitTarget> {
     CLICKS.with(|clicks| {
-        let clicks = clicks.borrow();
+        let clicks = clicks.try_borrow().ok()?;
         let clicks = clicks.as_ref()?;
         let (x, y) = (
             (point.x - clicks.origin.0) as f32,
@@ -473,22 +473,25 @@ fn target_at(point: POINT) -> Option<paint::HitTarget> {
 }
 
 fn send_hit(hit: CandidateHit) {
-    CLICKS.with(|clicks| {
-        let clicks = clicks.borrow();
-        let Some(clicks) = clicks.as_ref() else {
-            return;
-        };
-        if let Ok(mut guard) = clicks.client.try_borrow_mut()
-            && let Some(client) = guard.as_mut()
-            && let Err(error) = client.candidate_hit(hit)
-        {
-            log(&format!("failed to report candidate hit: {error}"));
-        }
+    let client = CLICKS.with(|clicks| {
+        clicks
+            .try_borrow()
+            .ok()
+            .and_then(|clicks| clicks.as_ref().map(|clicks| clicks.client.clone()))
     });
+    let Some(client) = client else {
+        return;
+    };
+    if let Ok(mut guard) = client.try_borrow_mut()
+        && let Some(client) = guard.as_mut()
+        && let Err(error) = client.candidate_hit(hit)
+    {
+        log(&format!("failed to report candidate hit: {error}"));
+    }
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    match msg {
+    crate::com::guard_ffi("CandidateWindow::wndproc", LRESULT(0), || match msg {
         WM_NCHITTEST => {
             if target_at(lparam_point(lparam)).is_some() {
                 LRESULT(HTCLIENT as isize)
@@ -523,7 +526,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
-    }
+    })
 }
 
 /// 进程名（小写）是不是已知的沉浸式 Shell 进程。

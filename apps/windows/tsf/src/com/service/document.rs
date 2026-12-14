@@ -37,22 +37,25 @@ impl TextService_Impl {
         if !self.shared.composing() && !stale {
             return;
         }
-        let text = {
-            let mut guard = self.engine.borrow_mut();
-            let Some(client) = guard.as_mut() else {
+        let committed = {
+            let Ok(mut guard) = self.engine.try_borrow_mut() else {
                 self.shared.reset();
                 return;
             };
-            match client.commit() {
-                Ok(text) => text,
-                Err(error) => {
-                    log(&format!(
-                        "commit on focus loss failed, reconnecting on the next key: {error}"
-                    ));
-                    drop(guard);
-                    self.disconnect();
-                    return;
-                }
+            guard.as_mut().map(|client| client.commit())
+        };
+        let text = match committed {
+            Some(Ok(text)) => text,
+            Some(Err(error)) => {
+                log(&format!(
+                    "commit on focus loss failed, backing off reconnect: {error}"
+                ));
+                self.disconnect();
+                return;
+            }
+            None => {
+                self.shared.reset();
+                return;
             }
         };
         if stale {

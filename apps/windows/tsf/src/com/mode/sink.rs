@@ -15,13 +15,18 @@ struct SystemModeSink;
 
 impl ITfCompartmentEventSink_Impl for SystemModeSink_Impl {
     fn OnChange(&self, rguid: *const GUID) -> Result<()> {
-        let guid = unsafe { *rguid };
-        if guid == GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION {
-            service::on_conversion_mode_changed();
-        } else if guid == GUID_COMPARTMENT_KEYBOARD_OPENCLOSE {
-            service::on_keyboard_open_changed();
-        }
-        Ok(())
+        crate::com::guard_ffi("SystemModeSink::OnChange", Ok(()), || {
+            if rguid.is_null() {
+                return Ok(());
+            }
+            let guid = unsafe { *rguid };
+            if guid == GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION {
+                service::on_conversion_mode_changed();
+            } else if guid == GUID_COMPARTMENT_KEYBOARD_OPENCLOSE {
+                service::on_keyboard_open_changed();
+            }
+            Ok(())
+        })
     }
 }
 

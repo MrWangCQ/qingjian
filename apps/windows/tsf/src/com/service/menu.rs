@@ -13,16 +13,25 @@ impl TextService_Impl {
     pub(super) fn show_indicator_menu(&self, point: POINT) {
         // 菜单与菜单触发的设置窗都由 Server 进程弹出；把前台权让出去，菜单才能正确获焦并在点外部时关闭。
         let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
-        match self.engine.borrow_mut().as_mut() {
-            Some(client) => {
-                if let Err(error) = client.indicator(IndicatorCommand::ShowMenu {
+        let result = {
+            let Ok(mut guard) = self.engine.try_borrow_mut() else {
+                log("indicator menu skipped: engine is busy");
+                return;
+            };
+            guard.as_mut().map(|client| {
+                client.indicator(IndicatorCommand::ShowMenu {
                     x: point.x,
                     y: point.y,
-                }) {
-                    log(&format!(
-                        "failed to request indicator menu from server: {error}"
-                    ));
-                }
+                })
+            })
+        };
+        match result {
+            Some(Ok(())) => {}
+            Some(Err(error)) => {
+                log(&format!(
+                    "failed to request indicator menu from server: {error}"
+                ));
+                self.disconnect();
             }
             None => log("indicator menu skipped: server not connected"),
         }

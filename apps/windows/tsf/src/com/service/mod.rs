@@ -44,6 +44,10 @@ pub(crate) type SharedClient = Rc<RefCell<Option<EngineClient<PipeStream>>>>;
 /// 连不上 Server 后隔多久再试（每次尝试都在应用的 UI 线程上，不能每键都试）。
 const RECONNECT_INTERVAL: Duration = Duration::from_secs(2);
 
+/// 自启拉起请求发出后隔多久再试连：短于 [`RECONNECT_INTERVAL`] 以便新 Server 就绪后尽快连上，
+/// 同时避免未就绪期间每次击键与轮询都在宿主 UI 线程上高频重复试连。
+const LAUNCH_RETRY_INTERVAL: Duration = Duration::from_millis(250);
+
 /// 自启拉起 Server 后继续吞「可能是拼音」的键的宽限：正常拉起一两秒内就监听，
 /// 超过这段还连不上多半是冷启动被杀软拖慢或起失败——继续吞就是死键盘，放行字母（英文直通）更好。
 const LAUNCH_GRACE: Duration = Duration::from_secs(3);
@@ -66,8 +70,8 @@ pub struct TextService {
     /// 云联想轮询定时器；挂失败时为 `None`，退化为只在按键时收云结果。
     poll_timer: RefCell<Option<PollTimer>>,
 
-    /// 上次连 Server 失败的时间，按 [`RECONNECT_INTERVAL`] 退避。
-    last_connect_failure: Cell<Option<Instant>>,
+    /// 下一次允许重连 Server 的最早时刻，按 [`RECONNECT_INTERVAL`] / [`LAUNCH_RETRY_INTERVAL`] 退避。
+    reconnect_after: Cell<Option<Instant>>,
 
     /// 中 / 英模式（单击切换键翻转，见 `[shortcut] switch_mode`），与语言栏按钮共用。
     mode_state: Rc<ModeState>,
@@ -153,7 +157,7 @@ thread_local! {
 }
 
 fn with_active(f: impl FnOnce(&TextService_Impl)) {
-    let service = ACTIVE.with(|active| active.borrow().clone());
+    let service = ACTIVE.with(|active| active.try_borrow().ok().and_then(|slot| slot.clone()));
     if let Some(service) = service {
         f(&service);
     }
@@ -190,6 +194,11 @@ pub(super) fn on_reconnect_tick() {
         service.resolve_pending_shift();
         service.ensure_connected();
     });
+}
+
+/// 轮询通信失败（含超时）后挂起退避重连，避免下一拍立刻重连再次卡住宿主 UI 线程。
+pub(super) fn on_ipc_failure() {
+    with_active(TextService_Impl::schedule_reconnect_backoff);
 }
 
 /// 每拍落实超过 150 ms 的 Shift 单击。
@@ -233,7 +242,7 @@ impl TextService {
             shared: Shared::new(engine.clone()),
             engine,
             poll_timer: RefCell::new(None),
-            last_connect_failure: Cell::new(None),
+            reconnect_after: Cell::new(None),
             mode_state: ModeState::new(),
             mode_button: RefCell::new(None),
             mode_sinks: RefCell::new(Vec::new()),

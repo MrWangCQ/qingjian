@@ -34,179 +34,200 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
     /// 失焦：把敲了一半的拼音原样落定（对应 macOS 的 `commitComposition`）。切窗口时这条回调不触发，
     /// 靠的是 [`crate::com::focus`]；两条路都汇到 [`TextService_Impl::set_focus`]，落定只有一份。
     fn OnSetFocus(&self, fforeground: BOOL) -> Result<()> {
-        self.set_focus(fforeground.as_bool());
-        Ok(())
+        crate::com::guard_ffi("OnSetFocus", Ok(()), || {
+            self.set_focus(fforeground.as_bool());
+            Ok(())
+        })
     }
 
     /// 所有键（含之后被吃掉的）都先经过这里，Shift 单击的判定放在这一层。
     fn OnTestKeyDown(&self, pic: Ref<ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<BOOL> {
-        let vk = wparam.0 as u32;
-        self.note_key_down(vk, lparam);
-        if vk != VK_BACK.0 as u32 && !is_shift(vk) {
-            self.shared.disarm_pair_backspace();
-        }
-        if self.keyboard_disabled(&pic) {
-            return Ok(FALSE);
-        }
-        let event = self.key_event(vk, is_repeat(lparam));
-        if let Some(eat) = self
-            .preflight_digit(&pic, event)
-            .or_else(|| self.preflight_syllable_jump(&pic, event))
-            .or_else(|| self.preflight_passthrough(&pic, event, lparam))
-        {
-            return Ok(eat.into());
-        }
-        let eat = self.would_eat(&event);
-        // 不吃的键交给应用：用户的动作已经离开这段组句了，
-        // 「刚删空」到此作废（issue #932）。不清的话它会一直留着，
-        // 下一轮在组句外长按退格时第一记被吃、系统的自动重复被截断，
-        // 表现为「只删一个就不动了」。
-        if !eat {
-            self.shared.set_emptied_backspace(false);
-        }
-        Ok(eat.into())
+        crate::com::guard_ffi("OnTestKeyDown", Ok(FALSE), || {
+            let vk = wparam.0 as u32;
+            self.note_key_down(vk, lparam);
+            if vk != VK_BACK.0 as u32 && !is_shift(vk) {
+                self.shared.disarm_pair_backspace();
+            }
+            if self.keyboard_disabled(&pic) {
+                return Ok(FALSE);
+            }
+            let event = self.key_event(vk, is_repeat(lparam));
+            if let Some(eat) = self
+                .preflight_digit(&pic, event)
+                .or_else(|| self.preflight_syllable_jump(&pic, event))
+                .or_else(|| self.preflight_passthrough(&pic, event, lparam))
+            {
+                return Ok(eat.into());
+            }
+            let eat = self.would_eat(&event);
+            // 不吃的键交给应用：用户的动作已经离开这段组句了，
+            // 「刚删空」到此作废（issue #932）。不清的话它会一直留着，
+            // 下一轮在组句外长按退格时第一记被吃、系统的自动重复被截断，
+            // 表现为「只删一个就不动了」。
+            if !eat {
+                self.shared.set_emptied_backspace(false);
+            }
+            Ok(eat.into())
+        })
     }
 
     fn OnKeyDown(&self, pic: Ref<ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<BOOL> {
-        let vk = wparam.0 as u32;
-        self.note_key_down(vk, lparam);
-        if self.keyboard_disabled(&pic) {
-            return Ok(FALSE);
-        }
-        let event = self.key_event(vk, is_repeat(lparam));
-        if let Some(next) = self.pending_preflight.borrow_mut().take() {
-            return Ok(self.apply_key_outcome(pic, &event, next).into());
-        }
-        Ok(self.handle_key(pic, event).into())
+        crate::com::guard_ffi("OnKeyDown", Ok(FALSE), || {
+            let vk = wparam.0 as u32;
+            self.note_key_down(vk, lparam);
+            if self.keyboard_disabled(&pic) {
+                return Ok(FALSE);
+            }
+            let event = self.key_event(vk, is_repeat(lparam));
+            if let Some(next) = self
+                .pending_preflight
+                .try_borrow_mut()
+                .ok()
+                .and_then(|mut slot| slot.take())
+            {
+                return Ok(self.apply_key_outcome(pic, &event, next).into());
+            }
+            Ok(self.handle_key(pic, event).into())
+        })
     }
 
     fn OnTestKeyUp(&self, _pic: Ref<ITfContext>, wparam: WPARAM, _lparam: LPARAM) -> Result<BOOL> {
-        self.last_passthrough_key.set(None);
-        self.note_key_up(wparam.0 as u32);
-        Ok(FALSE)
+        crate::com::guard_ffi("OnTestKeyUp", Ok(FALSE), || {
+            self.last_passthrough_key.set(None);
+            self.note_key_up(wparam.0 as u32);
+            Ok(FALSE)
+        })
     }
 
     fn OnKeyUp(&self, _pic: Ref<ITfContext>, wparam: WPARAM, _lparam: LPARAM) -> Result<BOOL> {
-        self.last_passthrough_key.set(None);
-        self.note_key_up(wparam.0 as u32);
-        Ok(FALSE)
+        crate::com::guard_ffi("OnKeyUp", Ok(FALSE), || {
+            self.last_passthrough_key.set(None);
+            self.note_key_up(wparam.0 as u32);
+            Ok(FALSE)
+        })
     }
 
     /// 保留键命中：切中英由 DLL 处理，翻译、AI 联想与组句期动态快捷键转发给 Server。
     fn OnPreservedKey(&self, pic: Ref<ITfContext>, rguid: *const GUID) -> Result<BOOL> {
-        let guid = unsafe { *rguid };
-        let jump_letter = preserved::syllable_jump_letter(guid);
-        if jump_letter.is_some() {
-            if !self.shared.is_private() {
-                log("preserved key hit: syllable_jump");
+        crate::com::guard_ffi("OnPreservedKey", Ok(FALSE), || {
+            if rguid.is_null() {
+                return Ok(FALSE);
             }
-        } else {
-            log(&format!("保留键命中 guid={guid:?}"));
-        }
-        if self.keyboard_disabled(&pic) {
-            return Ok(FALSE);
-        }
-        self.key_tap.cancel();
-        if guid == preserved::GUID_PUNCTUATION {
-            return Ok(
-                (self.punctuation_combo.get().is_some() && self.toggle_punctuation()).into(),
-            );
-        }
-        if guid == preserved::GUID_SWITCH_MODE {
-            self.set_english_mode(!self.mode_state.english());
-            return Ok(true.into());
-        }
-        if guid == preserved::GUID_PAIR_BACKSPACE {
-            self.shared.disarm_pair_backspace();
-            let mut pair = None;
-            if !self.shared.composing() && !self.shared.translating() && self.ensure_connected() {
-                let event = self.key_event(VK_BACK.0 as u32, false);
-                if let Some(Next::Document {
-                    consumed: false,
-                    commit: None,
-                    preedit,
-                    caret: Some(CaretEdit::DeletePair { opener, closer }),
-                }) = self.query_key(&pic, event)
-                    && preedit.is_empty()
-                {
-                    self.shared.note_passthrough_backspace();
-                    pair = Some((opener, closer));
+            let guid = unsafe { *rguid };
+            let jump_letter = preserved::syllable_jump_letter(guid);
+            if jump_letter.is_some() {
+                if !self.shared.is_private() {
+                    log("preserved key hit: syllable_jump");
                 }
+            } else {
+                log(&format!("保留键命中 guid={guid:?}"));
             }
-            let Some(pair) = pair else {
-                self.shared.clear_pair_insert();
-                self.shared.note_injected_backspace();
-                self.shared.ignore_shift_events(press_backspace());
-                return Ok(TRUE);
-            };
-            if let Ok(context) = pic.ok() {
-                if caret_by_keys(context) && self.shared.take_recent_injected_left() {
+            if self.keyboard_disabled(&pic) {
+                return Ok(FALSE);
+            }
+            self.key_tap.cancel();
+            if guid == preserved::GUID_PUNCTUATION {
+                return Ok(
+                    (self.punctuation_combo.get().is_some() && self.toggle_punctuation()).into(),
+                );
+            }
+            if guid == preserved::GUID_SWITCH_MODE {
+                self.set_english_mode(!self.mode_state.english());
+                return Ok(true.into());
+            }
+            if guid == preserved::GUID_PAIR_BACKSPACE {
+                self.shared.disarm_pair_backspace();
+                let mut pair = None;
+                let can_query = !self.shared.composing() && !self.shared.translating();
+                if can_query && self.ensure_connected() {
+                    let event = self.key_event(VK_BACK.0 as u32, false);
+                    if let Some(Next::Document {
+                        consumed: false,
+                        commit: None,
+                        preedit,
+                        caret: Some(CaretEdit::DeletePair { opener, closer }),
+                    }) = self.query_key(&pic, event)
+                        && preedit.is_empty()
+                    {
+                        self.shared.note_passthrough_backspace();
+                        pair = Some((opener, closer));
+                    }
+                }
+                let Some(pair) = pair else {
                     self.shared.clear_pair_insert();
                     self.shared.note_injected_backspace();
-                    self.shared
-                        .ignore_shift_events(press_backspace_and_delete());
+                    self.shared.ignore_shift_events(press_backspace());
                     return Ok(TRUE);
-                }
-                if let Err(error) = crate::com::edit::request_pair_backspace(
-                    context,
-                    self.client_id.get(),
-                    self.shared.clone(),
-                    pair,
-                ) {
-                    log(&format!("request_pair_backspace failed: {error}"));
+                };
+                if let Ok(context) = pic.ok() {
+                    if caret_by_keys(context) && self.shared.take_recent_injected_left() {
+                        self.shared.clear_pair_insert();
+                        self.shared.note_injected_backspace();
+                        self.shared
+                            .ignore_shift_events(press_backspace_and_delete());
+                        return Ok(TRUE);
+                    }
+                    if let Err(error) = crate::com::edit::request_pair_backspace(
+                        context,
+                        self.client_id.get(),
+                        self.shared.clone(),
+                        pair,
+                    ) {
+                        log(&format!("request_pair_backspace failed: {error}"));
+                        self.shared.clear_pair_insert();
+                        self.shared.note_injected_backspace();
+                        self.shared.ignore_shift_events(press_backspace());
+                    }
+                } else {
                     self.shared.clear_pair_insert();
                     self.shared.note_injected_backspace();
                     self.shared.ignore_shift_events(press_backspace());
                 }
-            } else {
-                self.shared.clear_pair_insert();
-                self.shared.note_injected_backspace();
-                self.shared.ignore_shift_events(press_backspace());
+                return Ok(TRUE);
             }
-            return Ok(TRUE);
-        }
-        let composing_active =
-            self.shared.composing() && !self.shared.translating() && !self.shared.text_box();
-        let combo = if let Some(letter) = jump_letter {
-            if composing_active && !self.mode_state.vietnamese() {
-                Some(preserved::ctrl_letter_combo(letter))
+            let composing_active =
+                self.shared.composing() && !self.shared.translating() && !self.shared.text_box();
+            let combo = if let Some(letter) = jump_letter {
+                if composing_active && !self.mode_state.vietnamese() {
+                    Some(preserved::ctrl_letter_combo(letter))
+                } else {
+                    self.sync_composing_preserved_keys();
+                    None
+                }
+            } else if guid == preserved::GUID_SINGLE_CHARS {
+                if composing_active && !self.mode_state.vietnamese() {
+                    self.single_chars_preserved.get()
+                } else {
+                    self.sync_composing_preserved_keys();
+                    None
+                }
+            } else if guid == preserved::GUID_NEXT_WORD {
+                if composing_active && !self.mode_state.vietnamese() {
+                    self.next_word_preserved.get()
+                } else {
+                    self.sync_composing_preserved_keys();
+                    None
+                }
+            } else if guid == preserved::GUID_TRANSLATE {
+                self.translate_combo.get()
+            } else if guid == preserved::GUID_TRANSLATE_PANEL && !self.shared.composing() {
+                self.translate_panel_combo.get()
+            } else if guid == preserved::GUID_PREDICT && self.shared.composing() {
+                self.predict_combo.get()
+            } else if guid == preserved::GUID_PRONOUNCE && self.shared.composing() {
+                // 不在组句时返回 FALSE，把组合照常交还应用；Server 还会再判有没有高亮候选。
+                self.pronounce_combo.get()
+            } else if guid == preserved::GUID_TRADITIONAL {
+                self.traditional_combo.get()
             } else {
-                self.sync_composing_preserved_keys();
                 None
-            }
-        } else if guid == preserved::GUID_SINGLE_CHARS {
-            if composing_active && !self.mode_state.vietnamese() {
-                self.single_chars_preserved.get()
-            } else {
-                self.sync_composing_preserved_keys();
-                None
-            }
-        } else if guid == preserved::GUID_NEXT_WORD {
-            if composing_active && !self.mode_state.vietnamese() {
-                self.next_word_preserved.get()
-            } else {
-                self.sync_composing_preserved_keys();
-                None
-            }
-        } else if guid == preserved::GUID_TRANSLATE {
-            self.translate_combo.get()
-        } else if guid == preserved::GUID_TRANSLATE_PANEL && !self.shared.composing() {
-            self.translate_panel_combo.get()
-        } else if guid == preserved::GUID_PREDICT && self.shared.composing() {
-            self.predict_combo.get()
-        } else if guid == preserved::GUID_PRONOUNCE && self.shared.composing() {
-            // 不在组句时返回 FALSE，把组合照常交还应用；Server 还会再判有没有高亮候选。
-            self.pronounce_combo.get()
-        } else if guid == preserved::GUID_TRADITIONAL {
-            self.traditional_combo.get()
-        } else {
-            None
-        };
-        let Some(combo) = combo else {
-            return Ok(FALSE);
-        };
-        let event = preserved::key_event(combo, self.mode_state.english());
-        Ok(self.forward_key(pic, event).into())
+            };
+            let Some(combo) = combo else {
+                return Ok(FALSE);
+            };
+            let event = preserved::key_event(combo, self.mode_state.english());
+            Ok(self.forward_key(pic, event).into())
+        })
     }
 }
 
@@ -515,13 +536,18 @@ impl TextService_Impl {
         if let Ok(context) = pic.ok() {
             self.shared.set_last_context(Some(context.clone()));
         }
-        let mut guard = self.engine.borrow_mut();
-        let client = guard.as_mut()?;
-        // 组句被应用终止过：先让 Server 清掉残留的拼音（文本已在文档里，交出的丢弃）。
-        let response = if self.shared.take_server_stale() {
-            client.commit().and_then(|_| client.key(event))
-        } else {
-            client.key(event)
+        let response = {
+            let Ok(mut guard) = self.engine.try_borrow_mut() else {
+                log("engine is already borrowed while querying key, passing key through");
+                return Some(Next::Abort);
+            };
+            let client = guard.as_mut()?;
+            // 组句被应用终止过：先让 Server 清掉残留的拼音（文本已在文档里，交出的丢弃）。
+            if self.shared.take_server_stale() {
+                client.commit().and_then(|_| client.key(event))
+            } else {
+                client.key(event)
+            }
         };
         Some(match response {
             Ok(KeyReply::Result(response)) => {
@@ -584,11 +610,9 @@ impl TextService_Impl {
             }
             Err(error) => {
                 log(&format!(
-                    "forwarding the key failed, passing it through and reconnecting on the next key: {error}"
+                    "forwarding the key failed, passing it through and backing off reconnect: {error}"
                 ));
-                *guard = None;
-                self.last_connect_failure.set(None);
-                self.shared.end_composing();
+                self.disconnect();
                 Next::Abort
             }
         })

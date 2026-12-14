@@ -59,7 +59,7 @@ impl TextService_Impl {
 
     /// `Activate` 是否已经走完（[`super::ACTIVE`] 在它末尾才设）。
     fn is_active(&self) -> bool {
-        super::ACTIVE.with(|active| active.borrow().is_some())
+        super::ACTIVE.with(|active| active.try_borrow().is_ok_and(|slot| slot.is_some()))
     }
 
     /// 应用 Server 下发的按键行为设置：`OpenSession` 的回包给一次，之后每一拍 `SyncMode` 也都带着。
@@ -76,62 +76,68 @@ impl TextService_Impl {
             || self.traditional_combo.get() != input.toggle_traditional
             || self.predict_combo.get() != input.predict
             || self.pronounce_combo.get() != pronounce;
-        if always_on_changing
-            && let Some(thread_mgr) = self.thread_mgr.borrow().clone()
-            && let Ok(keystroke) = thread_mgr.cast::<ITfKeystrokeMgr>()
-        {
-            self.drop_composing_preserved_keys(&keystroke);
+        if always_on_changing {
+            let thread_mgr = self.thread_mgr.borrow().clone();
+            if let Some(thread_mgr) = thread_mgr
+                && let Ok(keystroke) = thread_mgr.cast::<ITfKeystrokeMgr>()
+            {
+                self.drop_composing_preserved_keys(&keystroke);
+            }
         }
         // 获焦可能早于 Activate；与标点键一样，只有登记成功才记住组合，下一拍可补登记。
         self.sync_punctuation_key(input.toggle_punctuation);
         self.sync_traditional_key(input.toggle_traditional);
-        if self.predict_combo.get() != input.predict
-            && let Some(thread_mgr) = self.thread_mgr.borrow().clone()
-            && let Ok(keystroke) = thread_mgr.cast::<ITfKeystrokeMgr>()
-        {
-            if let Some(combo) = self.predict_combo.take() {
-                preserved::unregister(&keystroke, &preserved::GUID_PREDICT, combo);
-            }
-            if let Some(combo) = input.predict {
-                match preserved::register(
-                    &keystroke,
-                    self.client_id.get(),
-                    &preserved::GUID_PREDICT,
-                    combo,
-                    "AI 联想（青简）",
-                ) {
-                    Ok(()) => {
-                        self.predict_combo.set(Some(combo));
-                        log(&format!("AI 联想快捷键已登记为保留键: {combo}"));
+        if self.predict_combo.get() != input.predict {
+            let thread_mgr = self.thread_mgr.borrow().clone();
+            if let Some(thread_mgr) = thread_mgr
+                && let Ok(keystroke) = thread_mgr.cast::<ITfKeystrokeMgr>()
+            {
+                if let Some(combo) = self.predict_combo.take() {
+                    preserved::unregister(&keystroke, &preserved::GUID_PREDICT, combo);
+                }
+                if let Some(combo) = input.predict {
+                    match preserved::register(
+                        &keystroke,
+                        self.client_id.get(),
+                        &preserved::GUID_PREDICT,
+                        combo,
+                        "AI 联想（青简）",
+                    ) {
+                        Ok(()) => {
+                            self.predict_combo.set(Some(combo));
+                            log(&format!("AI 联想快捷键已登记为保留键: {combo}"));
+                        }
+                        Err(error) => log(&format!("登记 AI 联想快捷键失败: {error}")),
                     }
-                    Err(error) => log(&format!("登记 AI 联想快捷键失败: {error}")),
                 }
             }
         }
         // 带 Alt 的组合不会进入普通击键 sink，必须登记成保留键；命中后仍只在组句时接管。
-        if self.pronounce_combo.get() != pronounce
-            && let Some(thread_mgr) = self.thread_mgr.borrow().clone()
-            && let Ok(keystroke) = thread_mgr.cast::<ITfKeystrokeMgr>()
-        {
-            if let Some(combo) = self.pronounce_combo.take() {
-                preserved::unregister(&keystroke, &preserved::GUID_PRONOUNCE, combo);
-            }
-            if let Some(combo) = pronounce {
-                match preserved::register(
-                    &keystroke,
-                    self.client_id.get(),
-                    &preserved::GUID_PRONOUNCE,
-                    combo,
-                    "朗读当前候选（青简）",
-                ) {
-                    Ok(()) => {
-                        self.pronounce_combo.set(Some(combo));
-                        log(&format!("pronounce preserved key registered: {combo}"));
-                    }
-                    Err(error) => {
-                        log(&format!(
-                            "pronounce preserved key registration failed: {error}"
-                        ));
+        if self.pronounce_combo.get() != pronounce {
+            let thread_mgr = self.thread_mgr.borrow().clone();
+            if let Some(thread_mgr) = thread_mgr
+                && let Ok(keystroke) = thread_mgr.cast::<ITfKeystrokeMgr>()
+            {
+                if let Some(combo) = self.pronounce_combo.take() {
+                    preserved::unregister(&keystroke, &preserved::GUID_PRONOUNCE, combo);
+                }
+                if let Some(combo) = pronounce {
+                    match preserved::register(
+                        &keystroke,
+                        self.client_id.get(),
+                        &preserved::GUID_PRONOUNCE,
+                        combo,
+                        "朗读当前候选（青简）",
+                    ) {
+                        Ok(()) => {
+                            self.pronounce_combo.set(Some(combo));
+                            log(&format!("pronounce preserved key registered: {combo}"));
+                        }
+                        Err(error) => {
+                            log(&format!(
+                                "pronounce preserved key registration failed: {error}"
+                            ));
+                        }
                     }
                 }
             }
@@ -233,11 +239,12 @@ impl TextService_Impl {
 
     /// 向 Server 取一次全局模式跟上，顺路取回按键行为设置与菜单状态；没连着就什么都不做。
     pub(super) fn sync_mode_from_server(&self) {
-        let reply = self
-            .engine
-            .borrow_mut()
-            .as_mut()
-            .map(|client| client.sync_mode());
+        let reply = {
+            let Ok(mut guard) = self.engine.try_borrow_mut() else {
+                return;
+            };
+            guard.as_mut().map(|client| client.sync_mode())
+        };
         match reply {
             Some(Ok(reply)) => {
                 self.apply_input_settings(reply.input);
@@ -247,7 +254,9 @@ impl TextService_Impl {
                 }
             }
             Some(Err(error)) => {
-                log(&format!("同步中英模式失败，断开，下一键重连: {error}"));
+                log(&format!(
+                    "sync_mode_from_server failed, disconnecting and backing off reconnect: {error}"
+                ));
                 self.disconnect();
             }
             None => {}
@@ -289,9 +298,10 @@ impl TextService_Impl {
     pub(super) fn refresh_mode_indicator(&self) {
         self.mode_state.notify();
         let english = self.mode_state.english();
-        if let Some(thread_mgr) = self.thread_mgr.borrow().as_ref() {
-            mode::set_indicator(thread_mgr, self.client_id.get(), english);
-            mode::set_keyboard_open(thread_mgr, self.client_id.get(), !english);
+        let thread_mgr = self.thread_mgr.borrow().clone();
+        if let Some(thread_mgr) = thread_mgr {
+            mode::set_indicator(&thread_mgr, self.client_id.get(), english);
+            mode::set_keyboard_open(&thread_mgr, self.client_id.get(), !english);
         }
     }
 
@@ -334,10 +344,19 @@ impl TextService_Impl {
     pub(super) fn report_mode(&self) {
         let english = self.mode_state.english();
         let vietnamese = self.mode_state.vietnamese();
-        if let Some(client) = self.engine.borrow_mut().as_mut()
-            && let Err(error) = client.mode_changed(english, vietnamese)
-        {
-            log(&format!("上报中英模式失败: {error}"));
+        let result = {
+            let Ok(mut guard) = self.engine.try_borrow_mut() else {
+                return;
+            };
+            guard
+                .as_mut()
+                .map(|client| client.mode_changed(english, vietnamese))
+        };
+        if let Some(Err(error)) = result {
+            log(&format!(
+                "failed to report input mode, disconnecting for backoff reconnect: {error}"
+            ));
+            self.disconnect();
         }
     }
 
@@ -346,11 +365,13 @@ impl TextService_Impl {
         let Some(thread_mgr) = self.thread_mgr.borrow().clone() else {
             return;
         };
-        *self.mode_sinks.borrow_mut() = sink::advise(&thread_mgr);
+        let advice = sink::advise(&thread_mgr);
+        *self.mode_sinks.borrow_mut() = advice;
     }
 
     pub(super) fn unadvise_mode_sinks(&self) {
-        sink::unadvise(std::mem::take(&mut *self.mode_sinks.borrow_mut()));
+        let advice = std::mem::take(&mut *self.mode_sinks.borrow_mut());
+        sink::unadvise(advice);
     }
 
     /// 转换模式 compartment 被系统或别的程序改了：读回 `NATIVE` 位，与当前不同才跟着切
@@ -409,22 +430,24 @@ impl TextService_Impl {
 
     pub(super) fn add_lang_bar_item(&self) {
         let button = ModeButton::create(self.mode_state.clone());
-        if let Some(thread_mgr) = self.thread_mgr.borrow().as_ref() {
+        let thread_mgr = self.thread_mgr.borrow().clone();
+        if let Some(thread_mgr) = thread_mgr {
             match thread_mgr.cast::<ITfLangBarItemMgr>() {
                 Ok(mgr) => {
                     if let Err(error) = unsafe { mgr.AddItem(&button) } {
-                        log(&format!("登记中英指示器失败: {error}"));
+                        log(&format!("failed to register mode indicator: {error}"));
                     }
                 }
-                Err(error) => log(&format!("取语言栏管理器失败: {error}")),
+                Err(error) => log(&format!("failed to query ITfLangBarItemMgr: {error}")),
             }
         }
         *self.mode_button.borrow_mut() = Some(button);
     }
 
     pub(super) fn remove_lang_bar_item(&self) {
-        if let Some(button) = self.mode_button.borrow_mut().take()
-            && let Some(thread_mgr) = self.thread_mgr.borrow().as_ref()
+        let button = self.mode_button.borrow_mut().take();
+        let thread_mgr = self.thread_mgr.borrow().clone();
+        if let (Some(button), Some(thread_mgr)) = (button, thread_mgr)
             && let Ok(mgr) = thread_mgr.cast::<ITfLangBarItemMgr>()
         {
             let _ = unsafe { mgr.RemoveItem(&button) };

@@ -109,7 +109,12 @@ impl Drop for PollTimer {
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if msg == WM_TIMER {
         // 先 clone 出来放开表的借用。
-        let context = TIMERS.with(|timers| timers.borrow().get(&(hwnd.0 as isize)).cloned());
+        let context = TIMERS.with(|timers| {
+            timers
+                .try_borrow()
+                .ok()
+                .and_then(|map| map.get(&(hwnd.0 as isize)).cloned())
+        });
         if let Some(context) = context {
             // 从消息泵调进来：panic 不能越过 FFI。
             let _ = catch_unwind(AssertUnwindSafe(|| poll_once(&context)));
@@ -132,15 +137,17 @@ fn poll_once(context: &PollContext) {
         }
         return;
     }
-    let Ok(mut guard) = context.engine.try_borrow_mut() else {
-        return;
+    let result = {
+        let Ok(mut guard) = context.engine.try_borrow_mut() else {
+            return;
+        };
+        let Some(client) = guard.as_mut() else {
+            return;
+        };
+        client.poll()
     };
-    let Some(client) = guard.as_mut() else {
-        return;
-    };
-    match client.poll() {
+    match result {
         Ok((frame, Some(commit))) => {
-            drop(guard);
             commit_clicked(context, &frame, commit);
         }
         Ok((frame, None)) => {
@@ -152,14 +159,12 @@ fn poll_once(context: &PollContext) {
             context.shared.set_last_frame(&frame);
             context.shared.refresh_remote();
             if frame.symbol_panel {
-                drop(guard);
                 context.shared.follow_frame(&frame);
                 follow_panel_preedit(context, &frame);
                 return;
             }
             // 翻译评审时回空帧 = 翻译已在 Server 侧结束（云端没给译文）。
             if translating && frame.is_empty() {
-                drop(guard);
                 context.shared.set_translating(false);
                 context.shared.hide_candidates();
             } else if frame.is_empty() && !context.shared.has_composition() {
@@ -168,8 +173,13 @@ fn poll_once(context: &PollContext) {
             }
         }
         Err(error) => {
-            log(&format!("云联想轮询失败，断开，下一键重连: {error}"));
-            *guard = None;
+            log(&format!(
+                "poll failed, disconnecting and backing off reconnect: {error}"
+            ));
+            if let Ok(mut guard) = context.engine.try_borrow_mut() {
+                *guard = None;
+            }
+            super::service::on_ipc_failure();
             context.shared.end_composing();
         }
     }
@@ -268,24 +278,31 @@ fn is_uwp_frame(window: HWND) -> bool {
 /// 取一次全局中英模式，顺路取回 Server 下发的按键行为设置。切模式要落定组句、会借引擎，
 /// 所以先放掉借用再切。
 fn sync_mode(context: &PollContext) {
-    let Ok(mut guard) = context.engine.try_borrow_mut() else {
-        return;
+    let result = {
+        let Ok(mut guard) = context.engine.try_borrow_mut() else {
+            return;
+        };
+        let Some(client) = guard.as_mut() else {
+            // 没连着（Server 起得晚 / 重启过）：不等下一键，这一拍就补连（自带退避）。
+            drop(guard);
+            super::service::on_reconnect_tick();
+            return;
+        };
+        client.sync_mode()
     };
-    let Some(client) = guard.as_mut() else {
-        // 没连着（Server 起得晚 / 重启过）：不等下一键，这一拍就补连（自带退避）。
-        drop(guard);
-        super::service::on_reconnect_tick();
-        return;
-    };
-    let reply = match client.sync_mode() {
+    let reply = match result {
         Ok(reply) => reply,
         Err(error) => {
-            log(&format!("同步中英模式失败，断开，下一键重连: {error}"));
-            *guard = None;
+            log(&format!(
+                "sync_mode failed, disconnecting and backing off reconnect: {error}"
+            ));
+            if let Ok(mut guard) = context.engine.try_borrow_mut() {
+                *guard = None;
+            }
+            super::service::on_ipc_failure();
             return;
         }
     };
-    drop(guard);
     // 按键行为设置每一拍都带（DLL 不读配置文件），切换键与内置英文模式开关改完靠它生效。
     super::service::on_input_settings(reply.input);
     super::service::on_indicator_state(reply.indicator);

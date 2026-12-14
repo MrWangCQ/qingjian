@@ -11,13 +11,17 @@ struct ThreadFocusSink;
 
 impl ITfThreadFocusSink_Impl for ThreadFocusSink_Impl {
     fn OnSetThreadFocus(&self) -> Result<()> {
-        super::service::on_thread_focus(true);
-        Ok(())
+        super::guard_ffi("OnSetThreadFocus", Ok(()), || {
+            super::service::on_thread_focus(true);
+            Ok(())
+        })
     }
 
     fn OnKillThreadFocus(&self) -> Result<()> {
-        super::service::on_thread_focus(false);
-        Ok(())
+        super::guard_ffi("OnKillThreadFocus", Ok(()), || {
+            super::service::on_thread_focus(false);
+            Ok(())
+        })
     }
 }
 

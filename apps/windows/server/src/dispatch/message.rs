@@ -147,7 +147,12 @@ impl Router {
                     self.reset_composition();
                     self.focused = None;
                 }
-                self.flush_learning();
+                // 还有其他活跃会话时按 LEARNING_FLUSH_INTERVAL 节流落盘，避免每次关窗或切输入法都在单线程工人循环里同步写盘拖慢所有应用。
+                if self.sessions.is_empty()
+                    || self.last_flush.elapsed() >= super::LEARNING_FLUSH_INTERVAL
+                {
+                    self.flush_learning();
+                }
                 tracing::debug!(?session, "会话关闭");
                 None
             }

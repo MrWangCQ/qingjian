@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use windows::Win32::Foundation::{E_NOINTERFACE, POINT, RECT};
+use windows::Win32::Foundation::{E_FAIL, E_NOINTERFACE, POINT, RECT};
 use windows::Win32::UI::TextServices::{
     GUID_LBI_INPUTMODE, ITfLangBarItem_Impl, ITfLangBarItemButton, ITfLangBarItemButton_Impl,
     ITfLangBarItemSink, ITfMenu, ITfSource, ITfSource_Impl, TF_LANGBARITEMINFO, TF_LBI_CLK_RIGHT,
@@ -33,15 +33,20 @@ impl ModeButton {
 
 impl ITfLangBarItem_Impl for ModeButton_Impl {
     fn GetInfo(&self, pinfo: *mut TF_LANGBARITEMINFO) -> Result<()> {
-        let info = unsafe { &mut *pinfo };
-        info.clsidService = CLSID_QINGJIAN;
-        info.guidItem = GUID_LBI_INPUTMODE;
-        info.dwStyle = TF_LBI_STYLE_BTN_BUTTON;
-        info.ulSort = 0;
-        let desc: Vec<u16> = "青简中英模式".encode_utf16().collect();
-        let n = desc.len().min(info.szDescription.len());
-        info.szDescription[..n].copy_from_slice(&desc[..n]);
-        Ok(())
+        crate::com::guard_ffi("ModeButton::GetInfo", Err(E_FAIL.into()), || {
+            if pinfo.is_null() {
+                return Err(E_FAIL.into());
+            }
+            let info = unsafe { &mut *pinfo };
+            info.clsidService = CLSID_QINGJIAN;
+            info.guidItem = GUID_LBI_INPUTMODE;
+            info.dwStyle = TF_LBI_STYLE_BTN_BUTTON;
+            info.ulSort = 0;
+            let desc: Vec<u16> = "青简中英模式".encode_utf16().collect();
+            let n = desc.len().min(info.szDescription.len());
+            info.szDescription[..n].copy_from_slice(&desc[..n]);
+            Ok(())
+        })
     }
 
     fn GetStatus(&self) -> Result<u32> {
@@ -53,27 +58,31 @@ impl ITfLangBarItem_Impl for ModeButton_Impl {
     }
 
     fn GetTooltipString(&self) -> Result<BSTR> {
-        let keys = self.state.switch_keys();
-        let text = if !self.state.enabled() {
-            "中 / 英（内置英文模式已关闭）".to_owned()
-        } else if keys == SwitchKeys::NONE {
-            "中 / 英（未设切换键，点这里切换）".to_owned()
-        } else {
-            format!("中 / 英（{}切换）", keys.describe())
-        };
-        Ok(BSTR::from(text))
+        crate::com::guard_ffi("ModeButton::GetTooltipString", Err(E_FAIL.into()), || {
+            let keys = self.state.switch_keys();
+            let text = if !self.state.enabled() {
+                "中 / 英（内置英文模式已关闭）".to_owned()
+            } else if keys == SwitchKeys::NONE {
+                "中 / 英（未设切换键，点这里切换）".to_owned()
+            } else {
+                format!("中 / 英（{}切换）", keys.describe())
+            };
+            Ok(BSTR::from(text))
+        })
     }
 }
 
 impl ITfLangBarItemButton_Impl for ModeButton_Impl {
     /// 左键切中英，右键弹菜单（中 / 英、全角标点、悬浮状态条、设置）。
     fn OnClick(&self, click: TfLBIClick, pt: &POINT, _prcarea: *const RECT) -> Result<()> {
-        if click == TF_LBI_CLK_RIGHT {
-            crate::com::service::show_indicator_menu(*pt);
-        } else {
-            crate::com::service::toggle_mode();
-        }
-        Ok(())
+        crate::com::guard_ffi("ModeButton::OnClick", Ok(()), || {
+            if click == TF_LBI_CLK_RIGHT {
+                crate::com::service::show_indicator_menu(*pt);
+            } else {
+                crate::com::service::toggle_mode();
+            }
+            Ok(())
+        })
     }
 
     fn InitMenu(&self, _pmenu: Ref<ITfMenu>) -> Result<()> {
@@ -85,16 +94,20 @@ impl ITfLangBarItemButton_Impl for ModeButton_Impl {
     }
 
     fn GetIcon(&self) -> Result<HICON> {
-        icon::make(self.glyph())
+        crate::com::guard_ffi("ModeButton::GetIcon", Err(E_FAIL.into()), || {
+            icon::make(self.glyph())
+        })
     }
 
     fn GetText(&self) -> Result<BSTR> {
-        Ok(BSTR::from(match self.glyph() {
-            Glyph::Chinese => "中",
-            Glyph::English => "英",
-            Glyph::Vietnamese => "越",
-            Glyph::CapsLock => "A",
-        }))
+        crate::com::guard_ffi("ModeButton::GetText", Err(E_FAIL.into()), || {
+            Ok(BSTR::from(match self.glyph() {
+                Glyph::Chinese => "中",
+                Glyph::English => "英",
+                Glyph::Vietnamese => "越",
+                Glyph::CapsLock => "A",
+            }))
+        })
     }
 }
 
@@ -115,16 +128,32 @@ impl ModeButton_Impl {
 
 impl ITfSource_Impl for ModeButton_Impl {
     fn AdviseSink(&self, riid: *const GUID, punk: Ref<IUnknown>) -> Result<u32> {
-        if unsafe { *riid } != ITfLangBarItemSink::IID {
-            return Err(E_NOINTERFACE.into());
-        }
-        let sink: ITfLangBarItemSink = punk.ok()?.cast()?;
-        *self.state.sink.borrow_mut() = Some(sink);
-        Ok(1) // 只支持一个回调，cookie 固定
+        crate::com::guard_ffi("ModeButton::AdviseSink", Err(E_FAIL.into()), || {
+            if riid.is_null() || unsafe { *riid } != ITfLangBarItemSink::IID {
+                return Err(E_NOINTERFACE.into());
+            }
+            let sink: ITfLangBarItemSink = punk.ok()?.cast()?;
+            let previous = self
+                .state
+                .sink
+                .try_borrow_mut()
+                .map_err(|_| windows::core::Error::from(E_FAIL))?
+                .replace(sink);
+            drop(previous);
+            Ok(1) // 只支持一个回调，cookie 固定
+        })
     }
 
     fn UnadviseSink(&self, _dwcookie: u32) -> Result<()> {
-        *self.state.sink.borrow_mut() = None;
-        Ok(())
+        crate::com::guard_ffi("ModeButton::UnadviseSink", Ok(()), || {
+            let previous = self
+                .state
+                .sink
+                .try_borrow_mut()
+                .ok()
+                .and_then(|mut slot| slot.take());
+            drop(previous);
+            Ok(())
+        })
     }
 }

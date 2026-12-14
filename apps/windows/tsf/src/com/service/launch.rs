@@ -1,9 +1,11 @@
 //! 连不上 Server 时自己拉起它。
 //!
 //! Server 只在登录时由「启动」文件夹的快捷方式拉起（Explorer 走 `ShellExecute`，见 `qingjian.iss`），
-//! 中途挂了（崩溃 / 被杀 / 装完没重启）以前 DLL 只能静默吞键到下次登录。这里在连接失败后起一次与
-//! DLL 同目录的 `qingjian-server.exe`：用 `ShellExecuteW` 而不是 `CreateProcess`——`uiAccess=true`
-//! 的 exe 用 `CreateProcess` 拉不起来（报 740），ShellExecute 等同双击，两种构建都行。
+//! 中途挂了（崩溃 / 被杀 / 装完没重启）以前 DLL 只能静默吞键到下次登录。这里在连接失败后于后台线程
+//! 起一次与 DLL 同目录的 `qingjian-server.exe`：用 `ShellExecuteExW` 而不是 `CreateProcess`——`uiAccess=true`
+//! 的 exe 用 `CreateProcess` 拉不起来（报 740），ShellExecute 等同双击，两种构建都行；放在后台线程并配
+//! `SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC` 与 `SW_SHOWNOACTIVATE`，避免在宿主（尤其是 `explorer.exe`）UI
+//! 线程里同步泵消息、做 Shell RPC 或抢焦点。
 //!
 //! 两道闸门防重复启动：进程内的冷却时间（同一应用连敲只试一次），与跨进程的命名互斥体
 //! （多个应用同时发现 Server 不在，只起一个）。找不到 exe / 起失败 / 宿主不对记日志返回
@@ -28,11 +30,16 @@ use windows::Win32::Security::{
     GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TOKEN_MANDATORY_LABEL,
     TOKEN_QUERY, TokenIntegrityLevel,
 };
+use windows::Win32::System::Com::{
+    COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+};
 use windows::Win32::System::Threading::{
     CreateMutexW, GetCurrentProcess, OpenMutexW, OpenProcessToken, SYNCHRONIZATION_SYNCHRONIZE,
 };
-use windows::Win32::UI::Shell::ShellExecuteW;
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::Win32::UI::Shell::{
+    SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW,
+};
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE;
 use windows::core::{HSTRING, PCWSTR, w};
 
 use crate::com::log::log;
@@ -83,36 +90,60 @@ pub(super) fn launch_server() -> LaunchOutcome {
         log("找不到与 DLL 同目录的 qingjian-server.exe，不拉起");
         return LaunchOutcome::Refused;
     };
-    let Some(_mutex) = launch_mutex() else {
+    let Some(mutex) = launch_mutex() else {
         // 别的进程正在起：不重复起
         return LaunchOutcome::InFlight;
     };
+    let module_lock = ModuleLock::acquire();
+    // 绝不在宿主 UI 线程里同步调 ShellExecute（会泵消息重入 COM、对 explorer.exe 做 Shell RPC、等杀软/AppInfo）。
+    let spawned = std::thread::Builder::new()
+        .name("qingjian-launch".to_owned())
+        .spawn(move || {
+            let _module_lock = module_lock;
+            let _mutex = mutex;
+            execute_server(&exe);
+        });
+    match spawned {
+        Ok(_) => {
+            log("dispatched background launch for qingjian-server");
+            LaunchOutcome::Requested
+        }
+        Err(error) => {
+            log(&format!("failed to spawn server launcher thread: {error}"));
+            LaunchOutcome::Refused
+        }
+    }
+}
+
+/// 在后台线程用 `ShellExecuteExW` 拉起 `qingjian-server.exe`。
+fn execute_server(exe: &Path) {
+    let com_initialized =
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }.is_ok();
     let file = HSTRING::from(exe.as_os_str());
     let workdir = exe
         .parent()
         .map(|dir| HSTRING::from(dir.as_os_str()))
         .unwrap_or_default();
-    // 起完就返回：Server 装配完（一秒多）才监听管道，阻塞在应用 UI 线程上会被 TSF 看门狗切走输入法。
-    let code = unsafe {
-        ShellExecuteW(
-            None,
-            w!("open"),
-            PCWSTR(file.as_ptr()),
-            PCWSTR::null(),
-            PCWSTR(workdir.as_ptr()),
-            SW_SHOWNORMAL,
-        )
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC,
+        lpVerb: w!("open"),
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: PCWSTR::null(),
+        lpDirectory: if workdir.is_empty() {
+            PCWSTR::null()
+        } else {
+            PCWSTR(workdir.as_ptr())
+        },
+        nShow: SW_SHOWNOACTIVATE.0,
+        ..Default::default()
     };
-    // ShellExecuteW 返回值 > 32 才算成功。
-    if (code.0 as isize) > 32 {
-        log("已请求启动 qingjian-server");
-        LaunchOutcome::Requested
-    } else {
-        log(&format!(
-            "启动 qingjian-server 失败，返回值 {}",
-            code.0 as isize
-        ));
-        LaunchOutcome::Refused
+    match unsafe { ShellExecuteExW(&mut info) } {
+        Ok(()) => log("background launch of qingjian-server requested"),
+        Err(error) => log(&format!("background launch of qingjian-server failed: {error}")),
+    }
+    if com_initialized {
+        unsafe { CoUninitialize() };
     }
 }
 
@@ -199,8 +230,28 @@ fn launch_mutex() -> Option<LaunchMutex> {
     Some(LaunchMutex(handle))
 }
 
+/// 持有模块引用计数，确保后台拉起线程结束前 DLL 不会被 `DllCanUnloadNow` 卸载。
+struct ModuleLock;
+
+impl ModuleLock {
+    fn acquire() -> Self {
+        crate::com::lock_module();
+        Self
+    }
+}
+
+impl Drop for ModuleLock {
+    fn drop(&mut self) {
+        crate::com::unlock_module();
+    }
+}
+
 /// 持有互斥体的句柄，析构时关闭。
 struct LaunchMutex(HANDLE);
+
+// SAFETY: `CreateMutexW(None, false, ...)` 建的是未占有状态的命名互斥体句柄，不绑定创建线程，
+// 移交后台线程只做生命周期持有并在结束时 `CloseHandle`。
+unsafe impl Send for LaunchMutex {}
 
 impl Drop for LaunchMutex {
     fn drop(&mut self) {

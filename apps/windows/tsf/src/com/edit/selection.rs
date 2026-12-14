@@ -3,6 +3,7 @@
 
 use std::rc::Rc;
 
+use windows::Win32::Foundation::E_FAIL;
 use windows::Win32::UI::TextServices::{
     ITfContext, ITfEditSession, ITfEditSession_Impl, ITfRange, TF_ES_READ,
 };
@@ -35,19 +36,25 @@ pub(crate) struct SelectionSession {
 
 impl ITfEditSession_Impl for SelectionSession_Impl {
     fn DoEditSession(&self, ec: u32) -> Result<()> {
-        let (text, rect) = read_selection(&self.context, ec);
-        let has_text = !text.trim().is_empty();
-        // 发成功再置本地评审态，免得卡在无窗口的评审里。
-        if let Ok(mut guard) = self.engine.try_borrow_mut()
-            && let Some(client) = guard.as_mut()
-        {
-            match client.selection(self.request, text, rect) {
-                Ok(_) if has_text => self.shared.set_translating(true),
-                Ok(_) => {}
-                Err(error) => log(&format!("回选区给 Server 失败: {error}")),
+        crate::com::guard_ffi("SelectionSession::DoEditSession", Err(E_FAIL.into()), || {
+            let (text, rect) = read_selection(&self.context, ec);
+            let has_text = !text.trim().is_empty();
+            // 先释放引擎借用，再置本地评审态（会同步保留键触发 COM 调用）。
+            let sent = {
+                let Ok(mut guard) = self.engine.try_borrow_mut() else {
+                    return Ok(());
+                };
+                guard
+                    .as_mut()
+                    .map(|client| client.selection(self.request, text, rect))
+            };
+            match sent {
+                Some(Ok(_)) if has_text => self.shared.set_translating(true),
+                Some(Ok(_)) | None => {}
+                Some(Err(error)) => log(&format!("failed to send selection to server: {error}")),
             }
-        }
-        Ok(())
+            Ok(())
+        })
     }
 }
 

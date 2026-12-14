@@ -27,8 +27,10 @@ impl ITfCompositionSink_Impl for CompositionSink_Impl {
         _ecwrite: u32,
         _composition: Ref<ITfComposition>,
     ) -> Result<()> {
-        log("组句被应用终止，清本地状态");
-        self.shared.terminated();
-        Ok(())
+        crate::com::guard_ffi("CompositionSink::OnCompositionTerminated", Ok(()), || {
+            log("composition terminated by host app, clearing local state");
+            self.shared.terminated();
+            Ok(())
+        })
     }
 }

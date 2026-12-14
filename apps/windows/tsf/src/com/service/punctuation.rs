@@ -36,15 +36,18 @@ impl TextService_Impl {
         if !self.ensure_connected() {
             return false;
         }
-        let result = self
-            .engine
-            .borrow_mut()
-            .as_mut()
-            .map(|client| client.indicator(IndicatorCommand::TogglePunctuation));
+        let result = {
+            let Ok(mut guard) = self.engine.try_borrow_mut() else {
+                return false;
+            };
+            guard
+                .as_mut()
+                .map(|client| client.indicator(IndicatorCommand::TogglePunctuation))
+        };
         match result {
             Some(Ok(())) => true,
             Some(Err(error)) => {
-                log(&format!("切换标点失败: {error}"));
+                log(&format!("toggle punctuation failed: {error}"));
                 self.disconnect();
                 false
             }

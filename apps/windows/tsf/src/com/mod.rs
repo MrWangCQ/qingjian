@@ -70,6 +70,17 @@ pub(crate) fn unlock_module() {
     DLL_REFERENCES.fetch_sub(1, Ordering::SeqCst);
 }
 
+/// 在 COM / Win32 回调边界拦住 panic，避免栈展开越过 FFI 直接把宿主进程（如 `explorer.exe`）带崩。
+pub(crate) fn guard_ffi<T>(entry: &'static str, fallback: T, body: impl FnOnce() -> T) -> T {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)) {
+        Ok(value) => value,
+        Err(_) => {
+            log::log(&format!("TSF callback panicked in {entry} (caught)"));
+            fallback
+        }
+    }
+}
+
 /// 本 DLL 的实例句柄（注册窗口类 / 建窗口用）。
 pub(crate) fn dll_instance() -> HINSTANCE {
     HINSTANCE(DLL_MODULE.load(Ordering::SeqCst))
@@ -149,4 +160,15 @@ extern "system" fn DllMain(hinst: HINSTANCE, reason: u32, _reserved: *mut c_void
         log::log("DllMain: DLL_PROCESS_ATTACH");
     }
     true.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::guard_ffi;
+
+    #[test]
+    fn guard_ffi_catches_panics_and_returns_fallback() {
+        assert_eq!(guard_ffi("test", 42, || 7), 7);
+        assert_eq!(guard_ffi("test", 42, || panic!("boom")), 42);
+    }
 }

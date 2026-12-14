@@ -411,7 +411,13 @@ fn serve(mut router: Router) -> ExitCode {
     use qingjian_platform::pipe::{LEGACY_PIPE_NAME, UserSid, pipe_name};
     use qingjian_windows_server::ipc::{Work, pipe};
     use qingjian_windows_server::ui::UiHandle;
-    grant_appcontainer_log_access();
+    // 后台给日志目录加 AppContainer 写权限，不阻塞命名管道尽早开始监听。
+    if let Err(error) = std::thread::Builder::new()
+        .name("log-acl".to_owned())
+        .spawn(grant_appcontainer_log_access)
+    {
+        tracing::warn!(%error, "failed to spawn log ACL helper thread");
+    }
     // 工人循环的活：各连接的消息 + 状态条、候选窗、符号面板上的操作（UI 线程投进来）。
     let (work_tx, work_rx) = std::sync::mpsc::channel::<Work>();
     let status_events = work_tx.clone();

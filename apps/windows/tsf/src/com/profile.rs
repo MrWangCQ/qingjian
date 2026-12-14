@@ -16,7 +16,7 @@ use qingjian_platform::protocol::SessionId;
 
 use super::log::log;
 use crate::client::EngineClient;
-use crate::client::pipe::connect_default;
+use crate::client::pipe::connect_default_quick;
 
 #[implement(ITfInputProcessorProfileActivationSink)]
 struct ProfileSink {
@@ -48,24 +48,27 @@ impl ITfInputProcessorProfileActivationSink_Impl for ProfileSink_Impl {
         _hkl: HKL,
         dwflags: u32,
     ) -> Result<()> {
-        // 青简自己被停用（切走、应用退出）也会来一次，不带 ACTIVE，不管它；只认「别的 profile 被激活」
-        let ours = dwprofiletype == TF_PROFILETYPE_INPUTPROCESSOR
-            && unsafe { *clsid } == super::CLSID_QINGJIAN;
-        if dwflags & TF_IPSINK_FLAG_ACTIVE != 0 && !ours {
-            let sent = connect_default()
-                .map_err(|e| e.to_string())
-                .and_then(|stream| {
-                    EngineClient::notify_ime_switched(stream, self.session)
-                        .map_err(|e| e.to_string())
-                });
-            match sent {
-                Ok(()) => log("切到别的输入法或键盘布局，已通知 Server 收状态条"),
-                Err(error) => log(&format!(
-                    "切到别的输入法或键盘布局，通知 Server 失败: {error}"
-                )),
+        super::guard_ffi("ProfileSink::OnActivated", Ok(()), || {
+            // 青简自己被停用（切走、应用退出）也会来一次，不带 ACTIVE，不管它；只认「别的 profile 被激活」
+            let ours = dwprofiletype == TF_PROFILETYPE_INPUTPROCESSOR
+                && !clsid.is_null()
+                && unsafe { *clsid } == super::CLSID_QINGJIAN;
+            if dwflags & TF_IPSINK_FLAG_ACTIVE != 0 && !ours {
+                let sent = connect_default_quick()
+                    .map_err(|e| e.to_string())
+                    .and_then(|stream| {
+                        EngineClient::notify_ime_switched(stream, self.session)
+                            .map_err(|e| e.to_string())
+                    });
+                match sent {
+                    Ok(()) => log("switched to another IME or layout, notified server"),
+                    Err(error) => log(&format!(
+                        "switched to another IME or layout, failed to notify server: {error}"
+                    )),
+                }
             }
-        }
-        Ok(())
+            Ok(())
+        })
     }
 }
 

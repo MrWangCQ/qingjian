@@ -1,6 +1,6 @@
 //! 连上之后两端互相认人：Server 认客户端是不是同一个用户，DLL 认对面是不是我们的 Server。
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE, HLOCAL, LocalFree};
 use windows::Win32::Security::Authorization::{GetSecurityInfo, SE_KERNEL_OBJECT};
@@ -100,12 +100,35 @@ fn server_image(pipe: HANDLE) -> Option<PathBuf> {
     )))
 }
 
-/// 同一个文件：能解析就比解析后的路径，否则不分大小写比字面。
+/// 同一个文件：先做无磁盘 I/O 的路径规范化比对（命中常态路径），不等时再走 `canonicalize` 处理符号链接或短路径。
 fn same_file(a: &Path, b: &Path) -> bool {
+    if paths_equivalent_lexically(a, b) {
+        return true;
+    }
     match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
         (Ok(a), Ok(b)) => a == b,
-        _ => a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase(),
+        _ => false,
     }
+}
+
+/// 剥掉 Win32 扩展路径前缀（`\\?\` / `\\?\UNC\`）并统一斜杠与大小写后做字面比对；含 `..` 时交回 `canonicalize`。
+fn paths_equivalent_lexically(a: &Path, b: &Path) -> bool {
+    fn normalize(path: &Path) -> Option<String> {
+        if path.components().any(|component| {
+            matches!(component, Component::ParentDir) || component.as_os_str() == ".."
+        }) {
+            return None;
+        }
+        let text = path.to_string_lossy();
+        let stripped = text
+            .strip_prefix(r"\\?\UNC\")
+            .map(|rest| format!(r"\\{rest}"))
+            .or_else(|| text.strip_prefix(r"\\?\").map(str::to_owned))
+            .unwrap_or_else(|| text.into_owned());
+        let normalized = stripped.replace('/', r"\").to_lowercase();
+        (!normalized.is_empty()).then_some(normalized)
+    }
+    matches!((normalize(a), normalize(b)), (Some(left), Some(right)) if left == right)
 }
 
 /// 当前进程跑在 AppContainer 里。读不到按不是：只有确认是 AppContainer 才放宽校验。
@@ -127,4 +150,35 @@ fn current_is_app_container() -> bool {
     };
     let _ = unsafe { CloseHandle(token) };
     queried.is_ok() && value != 0
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::paths_equivalent_lexically;
+
+    #[test]
+    fn lexical_path_match_handles_case_verbatim_prefix_and_slashes() {
+        assert!(paths_equivalent_lexically(
+            Path::new(r"C:\Program Files\Qingjian\qingjian-server.exe"),
+            Path::new(r"\\?\c:\program files\qingjian\QINGJIAN-SERVER.EXE"),
+        ));
+        assert!(paths_equivalent_lexically(
+            Path::new(r"C:/Program Files/Qingjian/qingjian-server.exe"),
+            Path::new(r"C:\Program Files\Qingjian\qingjian-server.exe"),
+        ));
+        assert!(paths_equivalent_lexically(
+            Path::new(r"\\server\share\Qingjian\qingjian-server.exe"),
+            Path::new(r"\\?\UNC\server\share\qingjian\qingjian-server.exe"),
+        ));
+        assert!(!paths_equivalent_lexically(
+            Path::new(r"C:\Program Files\Qingjian\qingjian-server.exe"),
+            Path::new(r"C:\Temp\qingjian-server.exe"),
+        ));
+        assert!(!paths_equivalent_lexically(
+            Path::new(r"C:\Program Files\Qingjian\..\Qingjian\qingjian-server.exe"),
+            Path::new(r"C:\Program Files\Qingjian\qingjian-server.exe"),
+        ));
+    }
 }
