@@ -36,25 +36,31 @@ pub(crate) struct SelectionSession {
 
 impl ITfEditSession_Impl for SelectionSession_Impl {
     fn DoEditSession(&self, ec: u32) -> Result<()> {
-        crate::com::guard_ffi("SelectionSession::DoEditSession", Err(E_FAIL.into()), || {
-            let (text, rect) = read_selection(&self.context, ec);
-            let has_text = !text.trim().is_empty();
-            // 先释放引擎借用，再置本地评审态（会同步保留键触发 COM 调用）。
-            let sent = {
-                let Ok(mut guard) = self.engine.try_borrow_mut() else {
-                    return Ok(());
+        crate::com::guard_ffi(
+            "SelectionSession::DoEditSession",
+            Err(E_FAIL.into()),
+            || {
+                let (text, rect) = read_selection(&self.context, ec);
+                let has_text = !text.trim().is_empty();
+                // 先释放引擎借用，再置本地评审态（会同步保留键触发 COM 调用）。
+                let sent = {
+                    let Ok(mut guard) = self.engine.try_borrow_mut() else {
+                        return Ok(());
+                    };
+                    guard
+                        .as_mut()
+                        .map(|client| client.selection(self.request, text, rect))
                 };
-                guard
-                    .as_mut()
-                    .map(|client| client.selection(self.request, text, rect))
-            };
-            match sent {
-                Some(Ok(_)) if has_text => self.shared.set_translating(true),
-                Some(Ok(_)) | None => {}
-                Some(Err(error)) => log(&format!("failed to send selection to server: {error}")),
-            }
-            Ok(())
-        })
+                match sent {
+                    Some(Ok(_)) if has_text => self.shared.set_translating(true),
+                    Some(Ok(_)) | None => {}
+                    Some(Err(error)) => {
+                        log(&format!("failed to send selection to server: {error}"))
+                    }
+                }
+                Ok(())
+            },
+        )
     }
 }
 

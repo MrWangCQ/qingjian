@@ -140,7 +140,9 @@ fn execute_server(exe: &Path) {
     };
     match unsafe { ShellExecuteExW(&mut info) } {
         Ok(()) => log("background launch of qingjian-server requested"),
-        Err(error) => log(&format!("background launch of qingjian-server failed: {error}")),
+        Err(error) => log(&format!(
+            "background launch of qingjian-server failed: {error}"
+        )),
     }
     if com_initialized {
         unsafe { CoUninitialize() };
