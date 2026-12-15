@@ -239,11 +239,14 @@ pub fn preedit(frame: &Frame) -> String {
     frame.preedit.iter().map(|s| s.text.as_str()).collect()
 }
 
+/// 光标上方提示的一次调用记录：`Some((文字, 光标矩形))` 是显示、`None` 是收起。
+pub type CaretCall = Option<(String, ScreenRect)>;
+
 /// 记录状态条与光标上方提示的调用：`Some(...)` 是显示、`None` 是收起。
 #[derive(Clone, Default)]
 pub struct RecordingStatus {
     status: Arc<Mutex<Vec<Option<String>>>>,
-    caret: Arc<Mutex<Vec<Option<(String, ScreenRect)>>>>,
+    caret: Arc<Mutex<Vec<CaretCall>>>,
 }
 
 impl RecordingStatus {
@@ -251,7 +254,7 @@ impl RecordingStatus {
         self.status.lock().unwrap().clone()
     }
 
-    pub fn caret_calls(&self) -> Vec<Option<(String, ScreenRect)>> {
+    pub fn caret_calls(&self) -> Vec<CaretCall> {
         self.caret.lock().unwrap().clone()
     }
 }
