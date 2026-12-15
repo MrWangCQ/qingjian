@@ -100,6 +100,11 @@ pub struct InputSettings {
     /// 当前是否处于大千注音方案：DLL 据此放行 `Ctrl + , . ; / ' -` 给 Server 输出标点（#397）。
     #[serde(default)]
     pub zhuyin: bool,
+
+    /// 切换中英或切进输入框时，TSF 是否上报光标矩形以在光标上方短暂显示中 / 英提示。
+    /// 老 Server 不带该字段时按 `false` 处理，避免新 DLL 向旧 Server 发送未知消息。
+    #[serde(default)]
+    pub caret_indicator: bool,
 }
 
 fn english_candidates_default() -> bool {
@@ -129,6 +134,7 @@ impl Default for InputSettings {
             reverse_above: false,
             tsf_log: false,
             zhuyin: false,
+            caret_indicator: false,
         }
     }
 }
@@ -172,10 +178,12 @@ mod tests {
         assert!(old.toggle_traditional.is_none());
         assert!(old.english_candidates);
         assert!(!old.tsf_log);
+        assert!(!old.caret_indicator);
         let new = InputSettings {
             toggle_traditional: Some(KeyCombo::TRADITIONAL_DEFAULT),
             english_candidates: false,
             tsf_log: true,
+            caret_indicator: true,
             ..old
         };
         assert_eq!(

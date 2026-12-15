@@ -16,6 +16,14 @@ pub struct StatusBarConfig {
 
     /// 大小（百分比，60–150），见 [`Self::size`]。与候选字号无关。
     pub size: u8,
+
+    /// 切换中英或切进输入框时，在光标上方短暂显示当前中 / 英状态。缺省开。
+    #[serde(default = "default_caret_indicator")]
+    pub caret_indicator: bool,
+}
+
+fn default_caret_indicator() -> bool {
+    true
 }
 
 impl Default for StatusBarConfig {
@@ -25,6 +33,7 @@ impl Default for StatusBarConfig {
             x: None,
             y: None,
             size: 100,
+            caret_indicator: true,
         }
     }
 }
@@ -33,5 +42,19 @@ impl StatusBarConfig {
     /// 缩放倍数，写出范围的收到 60%–150%。
     pub fn size(&self) -> f32 {
         f32::from(self.size.clamp(60, 150)) / 100.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::StatusBarConfig;
+
+    #[test]
+    fn caret_indicator_defaults_on_and_loads_from_legacy_toml() {
+        assert!(StatusBarConfig::default().caret_indicator);
+        let legacy: StatusBarConfig = toml::from_str("enabled = false\nsize = 100\n").unwrap();
+        assert!(legacy.caret_indicator);
+        let disabled: StatusBarConfig = toml::from_str("caret_indicator = false\n").unwrap();
+        assert!(!disabled.caret_indicator);
     }
 }

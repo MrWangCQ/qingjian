@@ -342,3 +342,168 @@ fn foreground_inactive_hides_status_unless_new_activity_arrived() {
         vec![Some("中".to_owned()), None, Some("中".to_owned())]
     );
 }
+
+#[test]
+fn caret_indicator_shows_current_mode_and_hides_on_composition() {
+    let mut router = router();
+    let recorder = RecordingStatus::default();
+    router.set_status_sink(Box::new(recorder.clone()));
+    let caret_rect = rect();
+
+    router.handle(ClientMessage::CaretIndicator {
+        session: SESSION,
+        rect: caret_rect,
+    });
+    router.handle(ClientMessage::ModeChanged {
+        session: SESSION,
+        english: true,
+        vietnamese: false,
+    });
+    router.handle(ClientMessage::CaretIndicator {
+        session: SESSION,
+        rect: caret_rect,
+    });
+    router.handle(ClientMessage::ModeChanged {
+        session: SESSION,
+        english: false,
+        vietnamese: false,
+    });
+    // 开始输入拼音进入组句后，光标上方提示须立即收起，不与候选窗叠加
+    let _ = type_word(&mut router, "n");
+
+    assert_eq!(
+        recorder.caret_calls(),
+        vec![
+            Some(("中".to_owned(), caret_rect)),
+            Some(("英".to_owned(), caret_rect)),
+            None,
+        ]
+    );
+}
+
+#[test]
+fn caret_indicator_respects_disabled_setting_and_input_settings() {
+    let config = RouterConfig {
+        caret_indicator: false,
+        ..RouterConfig::default()
+    };
+    let mut router = router_with(config);
+    let recorder = RecordingStatus::default();
+    router.set_status_sink(Box::new(recorder.clone()));
+
+    match router.handle(ClientMessage::SyncMode { session: SESSION }) {
+        Some(ServerMessage::ModeSync { input, .. }) => assert!(!input.caret_indicator),
+        other => panic!("expected ModeSync, got {other:?}"),
+    }
+    router.handle(ClientMessage::CaretIndicator {
+        session: SESSION,
+        rect: rect(),
+    });
+    assert!(recorder.caret_calls().is_empty());
+}
+
+#[test]
+fn stale_hide_from_previous_session_does_not_clear_new_session_caret_indicator() {
+    let mut router = router();
+    let session2 = SessionId(2);
+    open_session(&mut router, session2, Some("notepad.exe".to_owned()));
+    let recorder = RecordingStatus::default();
+    router.set_status_sink(Box::new(recorder.clone()));
+    let r1 = rect();
+    let r2 = ScreenRect {
+        left: 300,
+        top: 200,
+        right: 302,
+        bottom: 220,
+    };
+
+    router.handle(ClientMessage::CaretIndicator {
+        session: SESSION,
+        rect: r1,
+    });
+    router.handle(ClientMessage::CaretIndicator {
+        session: session2,
+        rect: r2,
+    });
+    // 旧会话迟到的失焦隐藏不能误关新会话刚弹出的提示
+    router.handle(ClientMessage::HideCaretIndicator { session: SESSION });
+    assert_eq!(
+        recorder.caret_calls(),
+        vec![Some(("中".to_owned(), r1)), Some(("中".to_owned(), r2))]
+    );
+
+    router.handle(ClientMessage::HideCaretIndicator { session: session2 });
+    assert_eq!(recorder.caret_calls().last(), Some(&None));
+}
+
+#[test]
+fn caret_indicator_hides_on_ime_switched_and_close_session() {
+    let mut router = router();
+    let recorder = RecordingStatus::default();
+    router.set_status_sink(Box::new(recorder.clone()));
+
+    router.handle(ClientMessage::CaretIndicator {
+        session: SESSION,
+        rect: rect(),
+    });
+    router.handle(ClientMessage::ImeSwitched { session: SESSION });
+    assert_eq!(
+        recorder.caret_calls(),
+        vec![Some(("中".to_owned(), rect())), None]
+    );
+
+    router.handle(ClientMessage::CaretIndicator {
+        session: SESSION,
+        rect: rect(),
+    });
+    router.handle(ClientMessage::CloseSession { session: SESSION });
+    assert_eq!(
+        recorder.caret_calls(),
+        vec![
+            Some(("中".to_owned(), rect())),
+            None,
+            Some(("中".to_owned(), rect())),
+            None,
+        ]
+    );
+}
+
+#[test]
+fn caret_indicator_suppressed_while_composing() {
+    let mut router = router();
+    let recorder = RecordingStatus::default();
+    router.set_status_sink(Box::new(recorder.clone()));
+
+    let _ = type_word(&mut router, "ni");
+    router.handle(ClientMessage::CaretIndicator {
+        session: SESSION,
+        rect: rect(),
+    });
+    assert!(recorder.caret_calls().is_empty());
+}
+
+#[test]
+fn caret_indicator_suppressed_while_composing_vietnamese() {
+    let mut router = router();
+    let recorder = RecordingStatus::default();
+    router.set_status_sink(Box::new(recorder.clone()));
+    let viet = KeyModifiers {
+        vietnamese_mode: true,
+        ..Default::default()
+    };
+
+    router.handle(ClientMessage::ModeChanged {
+        session: SESSION,
+        english: false,
+        vietnamese: true,
+    });
+    let _ = router.handle(ClientMessage::Key {
+        session: SESSION,
+        event: letter_with('a', viet),
+    });
+    router.handle(ClientMessage::CaretIndicator {
+        session: SESSION,
+        rect: rect(),
+    });
+    assert!(recorder.caret_calls().is_empty());
+}

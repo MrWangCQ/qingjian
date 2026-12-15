@@ -155,24 +155,38 @@ pub fn language(ui: &mut Ui<Message>, page: &Page) -> Result<Vec<NodeId>, Render
     )?);
     out.push(nested(ui, page, rows)?);
 
-    if Feature::StatusBar.here() {
-        let status = toggle(
-            ui,
-            page,
-            tr("language.status_bar"),
-            ("status_bar", "enabled"),
-            config.status_bar.enabled,
-        )?;
-        let rows = vec![branch(ui, page, "status-bar", status, |ui| {
-            Ok(vec![percent_slider(
+    if Feature::StatusBar.here() || Feature::CaretIndicator.here() {
+        let mut rows = Vec::new();
+        if Feature::StatusBar.here() {
+            let status = toggle(
                 ui,
                 page,
-                (tr("language.status_bar_size"), ("status_bar", "size")),
-                config.status_bar.size(),
-                (60.0, 150.0),
-                !config.status_bar.enabled,
-            )?])
-        })?];
+                tr("language.status_bar"),
+                ("status_bar", "enabled"),
+                config.status_bar.enabled,
+            )?;
+            rows.push(branch(ui, page, "status-bar", status, |ui| {
+                Ok(vec![percent_slider(
+                    ui,
+                    page,
+                    (tr("language.status_bar_size"), ("status_bar", "size")),
+                    config.status_bar.size(),
+                    (60.0, 150.0),
+                    !config.status_bar.enabled,
+                )?])
+            })?);
+        }
+        if Feature::CaretIndicator.here() {
+            rows.push(Branch::leaf(toggle_info(
+                ui,
+                page,
+                tr("language.caret_indicator"),
+                Some(tr("language.caret_indicator_info")),
+                ("status_bar", "caret_indicator"),
+                config.status_bar.caret_indicator,
+                false,
+            )?));
+        }
         out.push(section_title(ui, theme, tr("language.section_status_bar"))?);
         out.push(nested(ui, page, rows)?);
     }

@@ -143,6 +143,13 @@ pub(crate) fn view(settings: &Settings, context: &mut ViewContext<Settings>) -> 
                 .is_on(settings.config.status_bar.enabled)
                 .on_toggled(context.callback(Message::StatusBar)),
         ),
+        field(
+            "光标上方中英文提示",
+            "切换中英或刚切进输入框时，在光标上方短暂显示当前中 / 英状态并自动收起，自动适配当前主题。",
+            ToggleSwitch::new()
+                .is_on(settings.config.status_bar.caret_indicator)
+                .on_toggled(context.callback(Message::CaretIndicator)),
+        ),
     ];
     page("候选窗口", StackPanel::new().spacing(16.0).children(rows))
 }

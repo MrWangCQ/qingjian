@@ -266,6 +266,7 @@ impl TextService_Impl {
             self.mode_state.switch_chinese_foreign();
             self.refresh_mode_indicator();
             self.report_mode();
+            self.request_caret_indicator(false, None);
         }
         self.key_tap
             .key_down(vk, lparam, self.mode_state.tap_keys());
@@ -289,12 +290,14 @@ impl TextService_Impl {
                     self.mode_state.switch_foreign();
                     self.refresh_mode_indicator();
                     self.report_mode();
+                    self.request_caret_indicator(false, None);
                 }
             } else if self.mode_state.third_enabled() {
                 self.commit_pending();
                 self.mode_state.switch_chinese_foreign();
                 self.refresh_mode_indicator();
                 self.report_mode();
+                self.request_caret_indicator(false, None);
             } else {
                 self.set_english_mode(!self.mode_state.english());
             }
@@ -313,6 +316,7 @@ impl TextService_Impl {
         self.mode_state.switch_chinese_foreign();
         self.refresh_mode_indicator();
         self.report_mode();
+        self.request_caret_indicator(false, None);
     }
 
     /// 这个键吃不吃，与 Router 的分派对齐；`OnTestKeyDown` 用，无副作用。判定见 [`eats_key`]。

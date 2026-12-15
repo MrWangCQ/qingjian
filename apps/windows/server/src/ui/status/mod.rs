@@ -7,7 +7,7 @@
 
 mod cell;
 mod foreground;
-mod fullscreen;
+pub(super) mod fullscreen;
 mod placement;
 
 use std::cell::{Cell, RefCell};

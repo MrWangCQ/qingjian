@@ -223,6 +223,21 @@ impl<S: Read + Write> EngineClient<S> {
         })
     }
 
+    /// 上报光标物理像素矩形，请 Server 在光标上方短暂显示当前中 / 英状态。不回话。
+    pub fn caret_indicator(&mut self, rect: ScreenRect) -> Result<(), ClientError> {
+        self.send(&ClientMessage::CaretIndicator {
+            session: self.session,
+            rect,
+        })
+    }
+
+    /// 请 Server 立即收起本会话触发的光标上方中 / 英状态提示。不回话。
+    pub fn hide_caret_indicator(&mut self) -> Result<(), ClientError> {
+        self.send(&ClientMessage::HideCaretIndicator {
+            session: self.session,
+        })
+    }
+
     /// 关闭会话，释放 Server 侧状态。不回话。
     pub fn close(mut self) -> Result<(), ClientError> {
         self.send(&ClientMessage::CloseSession {
@@ -239,5 +254,78 @@ impl<S: Read + Write> EngineClient<S> {
     fn call(&mut self, message: &ClientMessage) -> Result<ServerMessage, ClientError> {
         self.send(message)?;
         read_message(&mut self.stream)?.ok_or(ClientError::Closed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{self, Cursor, Read, Write};
+
+    use qingjian_platform::protocol::{
+        ClientMessage, InputSettings, ScreenRect, ServerMessage, SessionId, read_message,
+        write_message,
+    };
+
+    use super::EngineClient;
+
+    struct MemoryStream {
+        read: Cursor<Vec<u8>>,
+        written: Vec<u8>,
+    }
+
+    impl Read for MemoryStream {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.read.read(buf)
+        }
+    }
+
+    impl Write for MemoryStream {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.written.write(buf)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn caret_indicator_and_hide_messages_write_to_stream() {
+        let session = SessionId(7);
+        let mut reply = Vec::new();
+        write_message(
+            &mut reply,
+            &ServerMessage::SessionOpened {
+                session,
+                input: InputSettings {
+                    caret_indicator: true,
+                    ..InputSettings::default()
+                },
+            },
+        )
+        .unwrap();
+        let stream = MemoryStream {
+            read: Cursor::new(reply),
+            written: Vec::new(),
+        };
+        let (mut client, input) = EngineClient::open(stream, session, None).unwrap();
+        assert!(input.caret_indicator);
+
+        let rect = ScreenRect {
+            left: 100,
+            top: 200,
+            right: 102,
+            bottom: 222,
+        };
+        client.caret_indicator(rect).unwrap();
+        client.hide_caret_indicator().unwrap();
+
+        let mut cursor = Cursor::new(client.stream.written);
+        let first: Option<ClientMessage> = read_message(&mut cursor).unwrap();
+        assert!(matches!(first, Some(ClientMessage::OpenSession { .. })));
+        let second: Option<ClientMessage> = read_message(&mut cursor).unwrap();
+        assert_eq!(second, Some(ClientMessage::CaretIndicator { session, rect }));
+        let third: Option<ClientMessage> = read_message(&mut cursor).unwrap();
+        assert_eq!(third, Some(ClientMessage::HideCaretIndicator { session }));
     }
 }

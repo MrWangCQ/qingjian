@@ -7,6 +7,7 @@
 
 mod candidate_editor;
 mod candidates;
+mod caret_indicator;
 mod command;
 mod indicator_menu;
 mod layered;
@@ -41,14 +42,15 @@ use qingjian_render::Mode;
 
 pub use self::candidates::CandidateClicks;
 use self::candidates::CandidateWindow;
+use self::caret_indicator::CaretIndicator;
 use self::command::UiCommand;
 use self::painter::{Painter, SharedPainter};
 pub use self::panel::PanelEvents;
 use self::panel::PanelWindow;
 use self::status::StatusBar;
 use crate::dispatch::{
-    CandidateMenu, CandidateSink, IndicatorMenu, KeyHintView, PanelFrame, RenderSettings,
-    StatusEvent, StatusSink, StatusView,
+    CandidateMenu, CandidateSink, CaretIndicatorView, IndicatorMenu, KeyHintView, PanelFrame,
+    RenderSettings, StatusEvent, StatusSink, StatusView,
 };
 
 /// 状态条与任务栏菜单上的操作回给 Router 的回调，由 UI 线程或独立菜单线程调。
@@ -172,6 +174,14 @@ impl StatusSink for UiHandle {
         self.post(UiCommand::StatusHide);
     }
 
+    fn show_caret_indicator(&self, view: CaretIndicatorView) {
+        self.post(UiCommand::CaretIndicatorShow(Box::new(view)));
+    }
+
+    fn hide_caret_indicator(&self) {
+        self.post(UiCommand::CaretIndicatorHide);
+    }
+
     fn note_ime_activity(&self, seq: u64) {
         self.ime_activity.store(seq, Ordering::Release);
     }
@@ -258,6 +268,13 @@ fn run(
             None
         }
     };
+    let caret_indicator = match CaretIndicator::new(painter.clone()) {
+        Ok(indicator) => Some(indicator),
+        Err(error) => {
+            tracing::error!(%error, "failed to create caret indicator window");
+            None
+        }
+    };
     taskbar_icon::sync();
     if ready.send(Some(thread_id)).is_err() {
         return;
@@ -280,7 +297,14 @@ fn run(
         if msg.message == WM_WAKE {
             // 一次唤醒排空整个队列，保住 Hide→Show 的先后。
             while let Ok(command) = commands.try_recv() {
-                apply(&window, panel.as_ref(), status.as_ref(), &painter, command);
+                apply(
+                    &window,
+                    panel.as_ref(),
+                    status.as_ref(),
+                    caret_indicator.as_ref(),
+                    &painter,
+                    command,
+                );
             }
             continue;
         }
@@ -295,6 +319,7 @@ fn apply(
     window: &CandidateWindow,
     panel: Option<&PanelWindow>,
     status: Option<&StatusBar>,
+    caret_indicator: Option<&CaretIndicator>,
     painter: &SharedPainter,
     command: UiCommand,
 ) {
@@ -329,6 +354,16 @@ fn apply(
         UiCommand::StatusHide => {
             if let Some(status) = status {
                 status.hide();
+            }
+        }
+        UiCommand::CaretIndicatorShow(view) => {
+            if let Some(caret_indicator) = caret_indicator {
+                caret_indicator.show(*view);
+            }
+        }
+        UiCommand::CaretIndicatorHide => {
+            if let Some(caret_indicator) = caret_indicator {
+                caret_indicator.hide();
             }
         }
         UiCommand::Configure(settings) => {

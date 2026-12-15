@@ -564,12 +564,16 @@ impl Theme {
     pub(crate) fn color(&self, color: &ColorRef) -> Color {
         match color {
             ColorRef::Literal(color) => *color,
-            ColorRef::Variable(name) => self
-                .file
-                .variables
-                .get(name)
-                .map_or(Color::rgba(0, 0, 0, 0), |value| value.get(self.dark).0),
+            ColorRef::Variable(name) => self.variable(name).unwrap_or(Color::rgba(0, 0, 0, 0)),
         }
+    }
+
+    /// 按当前外观查命名颜色变量；变量未定义时为 `None`。
+    pub(crate) fn variable(&self, name: &str) -> Option<Color> {
+        self.file
+            .variables
+            .get(name)
+            .map(|value| value.get(self.dark).0)
     }
 
     /// 主题里写的图片路径对应的位图；没有、没读进来或是 SVG 时为 `None`。

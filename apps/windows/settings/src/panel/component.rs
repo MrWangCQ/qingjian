@@ -187,6 +187,7 @@ impl Component for Settings {
                 self.save("general", "annotation_font_size", 0);
             }
             Message::StatusBar(on) => self.save("status_bar", "enabled", on),
+            Message::CaretIndicator(on) => self.save("status_bar", "caret_indicator", on),
 
             // 云服务页
             Message::LocalModel(on) => self.save("model", "enabled", on),

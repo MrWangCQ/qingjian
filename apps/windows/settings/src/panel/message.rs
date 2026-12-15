@@ -58,6 +58,7 @@ pub(crate) enum Message {
     Animations(bool),
     ResetFontSizes,
     StatusBar(bool),
+    CaretIndicator(bool),
 
     // 云服务页
     LocalModel(bool),

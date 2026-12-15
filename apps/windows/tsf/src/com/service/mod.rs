@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::TextServices::{
-    ITfDisplayAttributeProvider, ITfKeyEventSink, ITfLangBarItemButton, ITfSource,
+    ITfContext, ITfDisplayAttributeProvider, ITfKeyEventSink, ITfLangBarItemButton, ITfSource,
     ITfTextInputProcessor, ITfThreadMgr,
 };
 use windows::core::{ComObject, implement};
@@ -84,6 +84,15 @@ pub struct TextService {
 
     /// 线程焦点通知（source + cookie），见 [`super::focus`]；停用时撤掉。
     focus_sink: RefCell<Option<(ITfSource, u32)>>,
+
+    /// 文档焦点通知（同线程切输入框，`ITfThreadMgrEventSink`），见 [`super::focus`]；停用时撤掉。
+    doc_focus_sink: RefCell<Option<(ITfSource, u32)>>,
+
+    /// 最近一次聚焦类光标提示探测的 `(ITfContext 裸指针, 时刻)`：合并 250 ms 内同一上下文的连续焦点通知。
+    last_focus_badge: Cell<Option<(usize, Instant)>>,
+
+    /// 异步只读光标探测的代次序号：失焦、切离输入框、进入密码框或发起新探测时递增，取消迟到回调。
+    caret_probe_seq: Rc<Cell<u64>>,
 
     /// 单击中英切换键切中英的判定。
     key_tap: KeyTap,
@@ -188,6 +197,11 @@ pub(super) fn on_thread_focus(foreground: bool) {
     with_active(|service| service.set_focus(foreground));
 }
 
+/// 同线程内聚焦文档发生变化（见 [`super::focus`]）：切进输入框探测光标，切离输入框收起残留提示。
+pub(super) fn on_doc_focus(context: Option<ITfContext>) {
+    with_active(|service| service.handle_doc_focus(context));
+}
+
 /// 轮询发现前台会话没连着 Server（见 [`super::poll`]）：补连一次。
 pub(super) fn on_reconnect_tick() {
     with_active(|service| {
@@ -213,7 +227,7 @@ pub(super) fn on_theme_tick() {
 
 /// 轮询取到了 Server 的全局模式（见 [`super::poll`]）；与当前相同就不动。
 pub(super) fn on_mode_sync(english: bool, vietnamese: Option<bool>) {
-    with_active(|service| service.adopt_mode(english, vietnamese));
+    with_active(|service| service.adopt_mode(english, vietnamese, true));
 }
 
 /// 轮询取回了 Server 下发的按键行为设置（见 [`super::poll`]）：切换键 / 内置英文模式改了就地应用。
@@ -247,6 +261,9 @@ impl TextService {
             mode_button: RefCell::new(None),
             mode_sinks: RefCell::new(Vec::new()),
             focus_sink: RefCell::new(None),
+            doc_focus_sink: RefCell::new(None),
+            last_focus_badge: Cell::new(None),
+            caret_probe_seq: Rc::new(Cell::new(0)),
             key_tap: KeyTap::default(),
             profile_cookie: Cell::new(None),
             translate_combo: Cell::new(None),

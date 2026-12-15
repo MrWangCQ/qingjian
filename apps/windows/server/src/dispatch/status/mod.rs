@@ -4,15 +4,18 @@
 //! 状态条上的点击经 [`StatusEvent`] 回到这里：
 //! 切模式改当前应用或全局模式，各 DLL 下一拍取走；切标点 / 拖动写回配置文件（热加载会再读回来）。
 
+mod caret;
 mod event;
 mod indicator_menu;
 mod sink;
 mod view;
 
 use qingjian_core::TraditionalVariant;
-use qingjian_platform::protocol::{IndicatorCommand, SessionId};
+use qingjian_platform::input_indicator::input_indicator;
+use qingjian_platform::protocol::{IndicatorCommand, ScreenRect, SessionId};
 use qingjian_platform::{Config, Scheme};
 
+pub use self::caret::CaretIndicatorView;
 pub use self::event::StatusEvent;
 pub use self::indicator_menu::IndicatorMenu;
 pub use self::sink::{NoopStatusSink, StatusSink};
@@ -57,6 +60,44 @@ impl Router {
     pub(super) fn handle_ime_switched(&mut self) {
         self.ime_active = false;
         self.reconcile_status();
+        self.hide_caret_indicator();
+    }
+
+    /// 切换中英或切进输入框时，DLL 上报光标真实矩形：在光标上方短暂显示当前中 / 英状态。
+    pub(super) fn handle_caret_indicator(&mut self, session: SessionId, rect: ScreenRect) {
+        if !self.config.caret_indicator
+            || self.composing()
+            || self.translation.is_some()
+            || self.panel_open()
+        {
+            return;
+        }
+        self.activate_mode(session);
+        self.note_ime_activity();
+        if !self.config.english_mode {
+            self.english = false;
+        }
+        self.caret_indicator_session = Some(session);
+        self.status.show_caret_indicator(CaretIndicatorView {
+            text: input_indicator(self.english, self.vietnamese_mode).to_owned(),
+            locale: self.glyph_locale(),
+            appearance: self.config.appearance,
+            rect,
+        });
+    }
+
+    /// 宿主线程失焦或离开输入框：仅当当前提示属于该会话时收起，避免迟到消息误杀新会话刚弹出的提示。
+    pub(super) fn handle_hide_caret_indicator(&mut self, session: SessionId) {
+        if self.caret_indicator_session == Some(session) {
+            self.hide_caret_indicator();
+        }
+    }
+
+    /// 立即收起正在显示的光标上方中 / 英状态提示。
+    pub(super) fn hide_caret_indicator(&mut self) {
+        if self.caret_indicator_session.take().is_some() {
+            self.status.hide_caret_indicator();
+        }
     }
 
     /// 状态条与任务栏右键菜单上的操作。
@@ -132,6 +173,7 @@ impl Router {
                     );
                     self.ime_active = false;
                     self.reconcile_status();
+                    self.hide_caret_indicator();
                 }
                 return;
             }

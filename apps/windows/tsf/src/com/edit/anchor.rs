@@ -159,7 +159,15 @@ fn range_rect(context: &ITfContext, ec: u32, range: &ITfRange) -> Option<RECT> {
 /// 兜底：通过 `GetGUIThreadInfo` 取 Win32 标准光标（`rcCaret`），再映射到物理屏幕像素。
 /// 覆盖 `GetTextExt` 失败或返回空矩形的老控件 / 编辑器（#167）。
 fn gui_caret_rect(context: &ITfContext) -> Option<RECT> {
-    let info = gui_thread_info(context)?;
+    gui_caret_rect_for_tid(host_thread_id(context))
+}
+
+fn gui_caret_rect_for_tid(thread_id: u32) -> Option<RECT> {
+    let mut info = GUITHREADINFO {
+        cbSize: core::mem::size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe { GetGUIThreadInfo(thread_id, &mut info).ok()? };
     if info.hwndCaret.is_invalid() || is_empty_rect(&info.rcCaret) {
         return None;
     }
@@ -170,6 +178,20 @@ fn gui_caret_rect(context: &ITfContext) -> Option<RECT> {
         return None;
     }
     Some(to_physical(Some(info.hwndCaret), rect))
+}
+
+/// 编辑会话被宿主拒绝时的兜底：按上下文所在线程读取 Win32 标准光标并补整行，绝不回退鼠标。
+pub(crate) fn gui_caret_screen_rect(context: &ITfContext) -> Option<ScreenRect> {
+    let mut rect = gui_caret_rect(context)?;
+    let _ = repair_degenerate(&mut rect);
+    Some(to_screen(rect))
+}
+
+/// 当前无 TSF 文档上下文时的兜底：按当前线程读取 Win32 标准光标并补整行，绝不回退鼠标。
+pub(crate) fn gui_caret_rect_for_current_thread() -> Option<ScreenRect> {
+    let mut rect = gui_caret_rect_for_tid(unsafe { GetCurrentThreadId() })?;
+    let _ = repair_degenerate(&mut rect);
+    Some(to_screen(rect))
 }
 
 fn gui_thread_info(context: &ITfContext) -> Option<GUITHREADINFO> {

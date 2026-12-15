@@ -14,8 +14,8 @@ pub use qingjian_platform::{
 };
 pub use qingjian_render::Mode;
 pub use qingjian_windows_server::dispatch::{
-    CandidateMenu, CandidateMouse, CandidateSink, KeyHintContent, KeyHintView, PanelFrame,
-    RenderSettings, StatusEvent, StatusSink, StatusView,
+    CandidateMenu, CandidateMouse, CandidateSink, CaretIndicatorView, KeyHintContent, KeyHintView,
+    PanelFrame, RenderSettings, StatusEvent, StatusSink, StatusView,
 };
 pub use qingjian_windows_server::{AssemblySpec, Router, RouterConfig, assembly};
 
@@ -239,13 +239,20 @@ pub fn preedit(frame: &Frame) -> String {
     frame.preedit.iter().map(|s| s.text.as_str()).collect()
 }
 
-/// 记录状态条调用：`Some(模式格文字)` 是显示、`None` 是收起。
+/// 记录状态条与光标上方提示的调用：`Some(...)` 是显示、`None` 是收起。
 #[derive(Clone, Default)]
-pub struct RecordingStatus(pub Arc<Mutex<Vec<Option<String>>>>);
+pub struct RecordingStatus {
+    status: Arc<Mutex<Vec<Option<String>>>>,
+    caret: Arc<Mutex<Vec<Option<(String, ScreenRect)>>>>,
+}
 
 impl RecordingStatus {
     pub fn calls(&self) -> Vec<Option<String>> {
-        self.0.lock().unwrap().clone()
+        self.status.lock().unwrap().clone()
+    }
+
+    pub fn caret_calls(&self) -> Vec<Option<(String, ScreenRect)>> {
+        self.caret.lock().unwrap().clone()
     }
 }
 
@@ -256,11 +263,22 @@ impl StatusSink for RecordingStatus {
             ("中", Some(scheme)) => format!("中 · {scheme}"),
             (input, _) => input.to_owned(),
         };
-        self.0.lock().unwrap().push(Some(label));
+        self.status.lock().unwrap().push(Some(label));
     }
 
     fn hide_status(&self) {
-        self.0.lock().unwrap().push(None);
+        self.status.lock().unwrap().push(None);
+    }
+
+    fn show_caret_indicator(&self, view: CaretIndicatorView) {
+        self.caret
+            .lock()
+            .unwrap()
+            .push(Some((view.text, view.rect)));
+    }
+
+    fn hide_caret_indicator(&self) {
+        self.caret.lock().unwrap().push(None);
     }
 }
 

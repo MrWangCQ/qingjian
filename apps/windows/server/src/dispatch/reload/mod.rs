@@ -344,6 +344,9 @@ impl Router {
             self.candidates.configure(settings);
         }
         self.reconcile_status();
+        if !self.config.caret_indicator {
+            self.hide_caret_indicator();
+        }
         self.apply_model_config(&config.model);
 
         let Some(reload) = &mut self.reload else {

@@ -175,6 +175,20 @@ impl Painter {
             .inspect_err(|error| tracing::warn!(%error, "状态条渲染失败"))
             .ok()
     }
+
+    /// 画光标上方的紧凑中 / 英状态提示徽标。
+    pub(super) fn render_caret_indicator(
+        &mut self,
+        text: &str,
+        locale: &str,
+        dark: bool,
+        dpi: u32,
+    ) -> Option<Rendered> {
+        self.renderer
+            .render_caret_indicator(text, locale, &self.theme.with_dark(dark), scale(dpi))
+            .inspect_err(|error| tracing::warn!(%error, "caret indicator render failed"))
+            .ok()
+    }
 }
 
 /// 系统关了「动画效果」（设置 → 辅助功能 → 视觉效果）：不播过渡。读不到当开着。

@@ -70,6 +70,10 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
                 Ok(advice) => *self.focus_sink.borrow_mut() = Some(advice),
                 Err(error) => log(&format!("监听线程焦点失败: {error}")),
             }
+            match focus::advise_doc(&thread_mgr) {
+                Ok(advice) => *self.doc_focus_sink.borrow_mut() = Some(advice),
+                Err(error) => log(&format!("failed to advise document focus sink: {error}")),
+            }
             // 激活时线程已有焦点的话，不会再来一次「得到焦点」。
             let focused = unsafe { thread_mgr.IsThreadFocus() }.is_ok_and(|focus| focus.as_bool());
             self.shared
@@ -104,6 +108,9 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
                 log("配置关掉了内置英文模式：不登记中 / 英按钮，固定中文模式");
             }
             ACTIVE.with(|active| *active.borrow_mut() = Some(self.to_object()));
+            if focused {
+                self.request_caret_indicator(true, None);
+            }
             log(&format!("青简 TSF 已激活 tid={tid}"));
             Ok(())
         })
@@ -115,10 +122,16 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             let active = ACTIVE.with(|active| active.borrow_mut().take());
             drop(active);
             self.unadvise_mode_sinks();
+            let doc_focus = self.doc_focus_sink.borrow_mut().take();
+            if let Some((source, cookie)) = doc_focus {
+                focus::unadvise(&source, cookie);
+            }
             let focus = self.focus_sink.borrow_mut().take();
             if let Some((source, cookie)) = focus {
                 focus::unadvise(&source, cookie);
             }
+            self.last_focus_badge.set(None);
+            self.invalidate_caret_probe();
             self.remove_lang_bar_item();
             let timer = self.poll_timer.borrow_mut().take();
             drop(timer);

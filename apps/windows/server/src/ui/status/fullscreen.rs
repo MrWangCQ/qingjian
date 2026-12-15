@@ -51,7 +51,7 @@ pub(super) fn on_timer(hwnd: HWND, hidden: &Cell<bool>, defer_reveal: bool) {
 
 /// 前台窗口盖满了它所在的整个显示器（连任务栏一起）。带标题栏的最大化窗口不算：
 /// 任务栏自动隐藏时它也盖满整屏，但用户要的是照常显示。
-fn foreground_is_fullscreen() -> bool {
+pub(in crate::ui) fn foreground_is_fullscreen() -> bool {
     let hwnd = unsafe { GetForegroundWindow() };
     if hwnd.is_invalid() || hwnd == unsafe { GetShellWindow() } {
         return false;

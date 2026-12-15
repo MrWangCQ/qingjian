@@ -203,6 +203,7 @@ impl Router {
         {
             return;
         }
+        self.hide_caret_indicator();
         if self.last_panel.is_none() {
             self.candidates.hide();
             self.last_shown = None;

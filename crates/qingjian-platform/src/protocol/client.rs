@@ -153,6 +153,22 @@ pub enum ClientMessage {
         command: IndicatorCommand,
     },
 
+    /// 切换中英或切进输入框时，DLL 上报光标的物理像素矩形，请 Server 在光标上方短暂显示当前中 / 英状态。
+    /// 不携带模式值，直接以 Server 侧权威模式为准（同管道 FIFO 排在 `ModeChanged` / `SyncMode` 之后）；不等回话。
+    CaretIndicator {
+        /// 会话标识。
+        session: SessionId,
+
+        /// 光标在屏幕上的物理像素矩形（真实光标，不回退鼠标）。
+        rect: ScreenRect,
+    },
+
+    /// 宿主线程失焦或离开可编辑输入框时，请 Server 立即收起该会话触发的光标上方状态提示。不等回话。
+    HideCaretIndicator {
+        /// 会话标识。
+        session: SessionId,
+    },
+
     /// 关闭会话，释放 Server 侧状态。
     CloseSession {
         /// 会话标识。
@@ -178,6 +194,8 @@ impl ClientMessage {
             | Self::SyncMode { session }
             | Self::ImeSwitched { session }
             | Self::Indicator { session, .. }
+            | Self::CaretIndicator { session, .. }
+            | Self::HideCaretIndicator { session }
             | Self::CloseSession { session } => session,
         }
     }

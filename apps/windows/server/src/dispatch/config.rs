@@ -168,6 +168,9 @@ pub struct RouterConfig {
     /// 状态条大小（`[status_bar] size`，百分比，已收到 60–150）。
     pub status_size: u8,
 
+    /// 切换中英或切进输入框时在光标上方短暂显示当前中 / 英状态（`[status_bar] caret_indicator`）。
+    pub caret_indicator: bool,
+
     /// 拼音侧方案（`[general] scheme`）。
     pub scheme: Scheme,
 
@@ -302,6 +305,7 @@ impl From<&Config> for RouterConfig {
             status_enabled: config.status_bar.enabled,
             status_pos: config.status_bar.x.zip(config.status_bar.y),
             status_size: config.status_bar.size.clamp(60, 150),
+            caret_indicator: config.status_bar.caret_indicator,
             scheme: config.general.scheme(),
             traditional: config.general.traditional() != TraditionalVariant::Off,
             last_traditional: config.general.last_traditional(),

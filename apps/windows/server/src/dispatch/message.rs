@@ -138,10 +138,21 @@ impl Router {
                 self.handle_indicator(command);
                 None
             }
+            ClientMessage::CaretIndicator { session, rect } => {
+                self.handle_caret_indicator(session, rect);
+                None
+            }
+            ClientMessage::HideCaretIndicator { session } => {
+                self.handle_hide_caret_indicator(session);
+                None
+            }
             ClientMessage::CloseSession { session } => {
                 self.sessions.remove(&session);
                 if self.mode_session == Some(session) {
                     self.mode_session = None;
+                }
+                if self.caret_indicator_session == Some(session) {
+                    self.hide_caret_indicator();
                 }
                 if self.focused == Some(session) {
                     self.reset_composition();

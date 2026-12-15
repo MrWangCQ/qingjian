@@ -3,7 +3,9 @@
 use qingjian_platform::protocol::{Frame, ScreenRect};
 use qingjian_render::Mode;
 
-use crate::dispatch::{CandidateMenu, KeyHintView, PanelFrame, RenderSettings, StatusView};
+use crate::dispatch::{
+    CandidateMenu, CaretIndicatorView, KeyHintView, PanelFrame, RenderSettings, StatusView,
+};
 
 /// 交给 UI 线程执行的命令。`Frame` 较大，装箱免得枚举过胖。
 pub(super) enum UiCommand {
@@ -24,6 +26,12 @@ pub(super) enum UiCommand {
 
     /// 收起悬浮状态条。
     StatusHide,
+
+    /// 在光标上方短暂显示中 / 英状态提示。
+    CaretIndicatorShow(Box<CaretIndicatorView>),
+
+    /// 立即收起光标上方中 / 英状态提示。
+    CaretIndicatorHide,
 
     /// 换画法（渲染器 / 字体）。
     Configure(RenderSettings),

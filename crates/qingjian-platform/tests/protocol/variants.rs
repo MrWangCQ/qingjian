@@ -115,6 +115,11 @@ fn client_messages() -> Vec<ClientMessage> {
             session,
             command: IndicatorCommand::ShowMenu { x: 1820, y: 1040 },
         },
+        ClientMessage::CaretIndicator {
+            session,
+            rect: screen_rect(),
+        },
+        ClientMessage::HideCaretIndicator { session },
         ClientMessage::CloseSession { session },
     ]
 }

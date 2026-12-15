@@ -49,7 +49,9 @@ pub use self::rescore::{ModelDirs, find_model};
 use self::rescore::{ModelLoader, RescoreState};
 pub use self::schemes::find_bundled_schemes;
 use self::session::SessionInfo;
-pub use self::status::{IndicatorMenu, NoopStatusSink, StatusEvent, StatusSink, StatusView};
+pub use self::status::{
+    CaretIndicatorView, IndicatorMenu, NoopStatusSink, StatusEvent, StatusSink, StatusView,
+};
 use self::translate::Translation;
 
 /// 学习数据落盘间隔（与 macOS 壳一致）；Server 没有定时器，借消息节拍看时间。
@@ -194,6 +196,9 @@ pub struct Router {
 
     /// 正在进行的这段组句的按键账；没在组句为 `None`。
     trace: Option<CompositionTrace>,
+
+    /// 当前正显示光标上方中 / 英提示的会话；用来过滤旧会话迟到的隐藏通知。
+    caret_indicator_session: Option<SessionId>,
 }
 
 impl Router {
@@ -248,6 +253,7 @@ impl Router {
             surrounding_before: String::new(),
             rescore: RescoreState::default(),
             key_hint: KeyHintState::default(),
+            caret_indicator_session: None,
         }
     }
 
@@ -281,6 +287,7 @@ impl Router {
             reverse_above: self.config.reverse_above,
             tsf_log: self.config.log_level == LogLevel::Debug,
             zhuyin: self.config.zhuyin,
+            caret_indicator: self.config.caret_indicator,
         }
     }
 

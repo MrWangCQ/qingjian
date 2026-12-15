@@ -1,10 +1,16 @@
-use super::{IndicatorMenu, StatusView};
+use super::{CaretIndicatorView, IndicatorMenu, StatusView};
 
 /// 状态条输出端。Router 在工人线程上调，窗口在 UI 线程上，故要 `Send`。
 pub trait StatusSink: Send {
     fn show_status(&self, view: StatusView);
 
     fn hide_status(&self);
+
+    /// 在光标上方短暂显示当前中 / 英状态提示。
+    fn show_caret_indicator(&self, _view: CaretIndicatorView) {}
+
+    /// 立即收起光标上方中 / 英状态提示。
+    fn hide_caret_indicator(&self) {}
 
     /// 记录一次来自前台青简 DLL 的活跃信号（单调递增序号）；UI 线程据此判断切窗后新前台是否仍在用青简。
     fn note_ime_activity(&self, _seq: u64) {}

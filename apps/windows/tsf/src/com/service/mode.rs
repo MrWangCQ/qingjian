@@ -5,13 +5,13 @@
 //! compartment 回调反向同步（只认前台线程）。
 //! 切换键与内置英文模式开关由 Server 经协议下发（[`TextService_Impl::apply_input_settings`]），DLL 不读配置文件。
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use windows::Win32::UI::TextServices::{ITfKeystrokeMgr, ITfLangBarItemMgr};
+use windows::Win32::UI::TextServices::{ITfContext, ITfKeystrokeMgr, ITfLangBarItemMgr};
 use windows::core::Interface;
 
 use qingjian_platform::SwitchKeys;
-use qingjian_platform::protocol::InputSettings;
+use qingjian_platform::protocol::{InputSettings, ScreenRect};
 
 use super::TextService_Impl;
 use crate::com::key::preserved;
@@ -22,6 +22,9 @@ use crate::com::mode::{self, ModeButton, sink};
 /// 转换模式写回 compartment，应用刚拿到焦点时也可能写回；不忽略的话它会被当成用户操作、改掉全局模式。
 pub(super) const CONVERSION_RESTORE_GUARD: std::time::Duration =
     std::time::Duration::from_millis(1200);
+
+/// 同一上下文上聚焦类光标提示探测的去重窗口：合并切窗 / 激活瞬间连发的多个焦点回调。
+const FOCUS_DEDUP_WINDOW: Duration = Duration::from_millis(250);
 
 impl TextService_Impl {
     /// 应用中英模式的两项设置：激活时与配置变更时都走这里。
@@ -221,11 +224,13 @@ impl TextService_Impl {
         if self.switch_mode(english) {
             self.refresh_mode_indicator();
             self.report_mode();
+            self.request_caret_indicator(false, None);
         }
     }
 
     /// 跟上 Server 的全局模式（别的应用切过、点了悬浮状态条）：改状态、刷指示器，不再回报。
-    pub(super) fn adopt_mode(&self, english: bool, vietnamese: Option<bool>) {
+    /// `notify_caret` 只在轮询同步到远端切模式时为真，激活 / 获焦的初始同步由调用方统一对称触发。
+    pub(super) fn adopt_mode(&self, english: bool, vietnamese: Option<bool>, notify_caret: bool) {
         let vietnamese = vietnamese.unwrap_or_else(|| self.mode_state.vietnamese());
         if (english != self.mode_state.english() || vietnamese != self.mode_state.vietnamese())
             && self.switch_mode(english)
@@ -234,6 +239,9 @@ impl TextService_Impl {
                 self.mode_state.set_vietnamese(true);
             }
             self.refresh_mode_indicator();
+            if notify_caret && self.shared.foreground() {
+                self.request_caret_indicator(false, None);
+            }
         }
     }
 
@@ -250,7 +258,7 @@ impl TextService_Impl {
                 self.apply_input_settings(reply.input);
                 self.apply_indicator_state(reply.indicator);
                 if let Some(english) = reply.english {
-                    self.adopt_mode(english, reply.vietnamese);
+                    self.adopt_mode(english, reply.vietnamese, false);
                 }
             }
             Some(Err(error)) => {
@@ -269,6 +277,7 @@ impl TextService_Impl {
         if self.switch_mode(english) {
             self.mode_state.notify();
             self.report_mode();
+            self.request_caret_indicator(false, None);
         }
     }
 
@@ -328,6 +337,9 @@ impl TextService_Impl {
         if !foreground {
             self.shared.clear_injected_shift();
             self.shared.set_private(false);
+            self.last_focus_badge.set(None);
+            self.invalidate_caret_probe();
+            self.hide_caret_indicator();
         }
         if foreground {
             self.conversion_guard_until
@@ -337,6 +349,138 @@ impl TextService_Impl {
         if foreground && self.thread_mgr.borrow().is_some() {
             self.ensure_connected();
             self.sync_mode_from_server();
+            self.request_caret_indicator(true, None);
+        }
+    }
+
+    /// 同线程内聚焦文档发生变化（`ITfThreadMgrEventSink::OnSetFocus`）：切进有效可编辑输入框时探测光标，
+    /// 切离输入框或进入密码框时立即收起残留提示。
+    pub(super) fn handle_doc_focus(&self, context: Option<ITfContext>) {
+        if !self.shared.foreground() {
+            return;
+        }
+        match context {
+            Some(ctx) if !crate::com::context::keyboard_disabled(&ctx) => {
+                self.request_caret_indicator(true, Some(ctx));
+            }
+            _ => {
+                self.last_focus_badge.set(None);
+                self.hide_caret_indicator();
+            }
+        }
+    }
+
+    /// 请求探测当前真实光标位置并请 Server 在光标上方短暂显示中 / 英状态。
+    /// `is_focus` 为真时对同一上下文做 250 ms 去重；模式切换不受该去重限制。
+    pub(super) fn request_caret_indicator(
+        &self,
+        is_focus: bool,
+        context_override: Option<ITfContext>,
+    ) {
+        if !self
+            .input_settings
+            .get()
+            .is_some_and(|input| input.caret_indicator)
+            || !self.shared.foreground()
+            || self.shared.composing()
+            || self.shared.translating()
+            || !self.engine.try_borrow().is_ok_and(|guard| guard.is_some())
+        {
+            return;
+        }
+        let context = context_override.or_else(|| self.focused_context());
+        if let Some(ref ctx) = context
+            && crate::com::context::keyboard_disabled(ctx)
+        {
+            self.last_focus_badge.set(None);
+            self.hide_caret_indicator();
+            return;
+        }
+        if is_focus {
+            let ctx_key = context.as_ref().map_or(0, |ctx| ctx.as_raw() as usize);
+            let now = Instant::now();
+            if !should_probe_focus(self.last_focus_badge.get(), ctx_key, now) {
+                return;
+            }
+            self.last_focus_badge.set(Some((ctx_key, now)));
+        }
+        let seq = self.next_caret_probe_seq();
+        if let Some(ctx) = context {
+            if let Err(error) = crate::com::edit::request_caret_probe(
+                &ctx,
+                self.client_id.get(),
+                self.engine.clone(),
+                self.shared.clone(),
+                seq,
+                self.caret_probe_seq.clone(),
+            ) {
+                log(&format!(
+                    "caret probe edit session rejected, trying GUI caret fallback: {error}"
+                ));
+                if let Some(rect) = crate::com::edit::gui_caret_screen_rect(&ctx) {
+                    self.send_caret_indicator(rect);
+                }
+            }
+        } else if let Some(rect) = crate::com::edit::gui_caret_rect_for_current_thread() {
+            self.send_caret_indicator(rect);
+        }
+    }
+
+    fn next_caret_probe_seq(&self) -> u64 {
+        let next = self.caret_probe_seq.get().wrapping_add(1);
+        self.caret_probe_seq.set(next);
+        next
+    }
+
+    /// 递增光标探测代次，使队列里尚未执行的旧异步探测会话立即失效。
+    pub(super) fn invalidate_caret_probe(&self) {
+        let _ = self.next_caret_probe_seq();
+    }
+
+    fn focused_context(&self) -> Option<ITfContext> {
+        let thread_mgr = self.thread_mgr.try_borrow().ok()?.clone()?;
+        let doc = unsafe { thread_mgr.GetFocus().ok()? };
+        unsafe { doc.GetTop().ok() }
+    }
+
+    fn send_caret_indicator(&self, rect: ScreenRect) {
+        let result = {
+            let Ok(mut guard) = self.engine.try_borrow_mut() else {
+                return;
+            };
+            guard.as_mut().map(|client| client.caret_indicator(rect))
+        };
+        if let Some(Err(error)) = result {
+            log(&format!(
+                "failed to send caret indicator, disconnecting for backoff reconnect: {error}"
+            ));
+            self.disconnect();
+        }
+    }
+
+    /// 线程失焦或切离输入框时通知 Server 收起本会话触发的光标上方提示，并作废挂起的异步探测。
+    pub(super) fn hide_caret_indicator(&self) {
+        self.invalidate_caret_probe();
+        if !self
+            .input_settings
+            .get()
+            .is_some_and(|input| input.caret_indicator)
+        {
+            return;
+        }
+        let result = {
+            let Ok(mut guard) = self.engine.try_borrow_mut() else {
+                return;
+            };
+            guard
+                .as_mut()
+                .map(crate::client::EngineClient::hide_caret_indicator)
+        };
+        if let Some(Err(error)) = result {
+            log(&format!(
+                "failed to hide caret indicator, disconnecting for backoff reconnect: {error}"
+            ));
+            self.disconnect();
         }
     }
 
@@ -455,11 +599,24 @@ impl TextService_Impl {
     }
 }
 
+/// 聚焦触发是否应发起一次光标探测：同一上下文在去重窗口内连发多个焦点事件时合并为一次。
+fn should_probe_focus(last: Option<(usize, Instant)>, ctx_key: usize, now: Instant) -> bool {
+    match last {
+        Some((prev_key, prev_at)) if prev_key == ctx_key => {
+            now.saturating_duration_since(prev_at) >= FOCUS_DEDUP_WINDOW
+        }
+        _ => true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use windows::core::ComObject;
 
     use super::super::TextService;
+    use super::should_probe_focus;
 
     /// 组句中被切走（点到命令行这类抢焦点的窗口）而 Server 又连不上：本地组句状态也得清掉。
     /// 不清的话 `would_eat` 一直当在组句、功能键全被吃掉，看着就是「输入法停了」。
@@ -474,5 +631,43 @@ mod tests {
             !service.shared.composing(),
             "失焦后不该还当作在组句，否则功能键一直被吃掉"
         );
+    }
+
+    #[test]
+    fn focus_probe_deduplicates_same_context_within_window() {
+        let base = Instant::now();
+        assert!(should_probe_focus(None, 0x1000, base));
+        // 同一上下文在 250 ms 内连发 Activate / OnSetThreadFocus / OnSetFocus 应合并
+        assert!(!should_probe_focus(
+            Some((0x1000, base)),
+            0x1000,
+            base + Duration::from_millis(100),
+        ));
+        // 切到不同上下文立即放行
+        assert!(should_probe_focus(
+            Some((0x1000, base)),
+            0x2000,
+            base + Duration::from_millis(50),
+        ));
+        // 超过去重窗口后重新允许
+        assert!(should_probe_focus(
+            Some((0x1000, base)),
+            0x1000,
+            base + Duration::from_millis(300),
+        ));
+    }
+
+    #[test]
+    fn caret_probe_seq_invalidates_older_probes() {
+        let service: ComObject<TextService> = TextService::new().into();
+        let first = service.next_caret_probe_seq();
+        assert_eq!(service.caret_probe_seq.get(), first);
+        // 切离输入框 / 失焦收起后，之前排队中的探测序号必须失效
+        service.hide_caret_indicator();
+        assert_ne!(service.caret_probe_seq.get(), first);
+        let second = service.next_caret_probe_seq();
+        assert_ne!(second, first);
+        service.invalidate_caret_probe();
+        assert_ne!(service.caret_probe_seq.get(), second);
     }
 }
