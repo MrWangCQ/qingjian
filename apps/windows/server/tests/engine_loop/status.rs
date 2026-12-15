@@ -369,7 +369,7 @@ fn caret_indicator_shows_current_mode_and_hides_on_composition() {
         vietnamese: false,
     });
     // 开始输入拼音进入组句后，光标上方提示须立即收起，不与候选窗叠加
-    let _ = type_word(&mut router, "n");
+    let _ = type_letters(&mut router, "n");
 
     assert_eq!(
         recorder.caret_calls(),
@@ -474,7 +474,7 @@ fn caret_indicator_suppressed_while_composing() {
     let recorder = RecordingStatus::default();
     router.set_status_sink(Box::new(recorder.clone()));
 
-    let _ = type_word(&mut router, "ni");
+    let _ = type_letters(&mut router, "ni");
     router.handle(ClientMessage::CaretIndicator {
         session: SESSION,
         rect: rect(),
