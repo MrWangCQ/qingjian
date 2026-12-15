@@ -324,7 +324,10 @@ mod tests {
         let first: Option<ClientMessage> = read_message(&mut cursor).unwrap();
         assert!(matches!(first, Some(ClientMessage::OpenSession { .. })));
         let second: Option<ClientMessage> = read_message(&mut cursor).unwrap();
-        assert_eq!(second, Some(ClientMessage::CaretIndicator { session, rect }));
+        assert_eq!(
+            second,
+            Some(ClientMessage::CaretIndicator { session, rect })
+        );
         let third: Option<ClientMessage> = read_message(&mut cursor).unwrap();
         assert_eq!(third, Some(ClientMessage::HideCaretIndicator { session }));
     }
