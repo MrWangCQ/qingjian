@@ -2,8 +2,9 @@ use qingjian_core::TraditionalVariant;
 use qingjian_platform::protocol::KeyModifiers;
 use qingjian_platform::{
     Appearance, AppsConfig, CandidateRenderer, CommitKeys, Config, FontSize, HighlightKeys,
-    KeyCombo, KeyHintMode, LayoutMode, LogLevel, NumpadDigit, PAGE_KEY_OPTIONS, PageKeys,
-    PreeditMode, QuickSelectKeys, Scheme, ShortcutConfig, SwitchKeys, ThirdInputMethod,
+    KeyCombo, KeyHintMode, LayoutMode, LogLevel, ModeIndicatorPosition, NumpadDigit,
+    PAGE_KEY_OPTIONS, PageKeys, PreeditMode, QuickSelectKeys, Scheme, ShortcutConfig, SwitchKeys,
+    ThirdInputMethod,
 };
 
 use super::RenderSettings;
@@ -168,8 +169,11 @@ pub struct RouterConfig {
     /// 状态条大小（`[status_bar] size`，百分比，已收到 60–150）。
     pub status_size: u8,
 
-    /// 切换中英或切进输入框时在光标上方短暂显示当前中 / 英状态（`[status_bar] caret_indicator`）。
+    /// 切换中英时短暂显示当前中 / 英状态提示（`[status_bar] caret_indicator`）。
     pub caret_indicator: bool,
+
+    /// 状态提示显示位置（`[status_bar] indicator_position`）：屏幕居中或光标上方。
+    pub indicator_position: ModeIndicatorPosition,
 
     /// 拼音侧方案（`[general] scheme`）。
     pub scheme: Scheme,
@@ -306,6 +310,7 @@ impl From<&Config> for RouterConfig {
             status_pos: config.status_bar.x.zip(config.status_bar.y),
             status_size: config.status_bar.size.clamp(60, 150),
             caret_indicator: config.status_bar.caret_indicator,
+            indicator_position: config.status_bar.indicator_position,
             scheme: config.general.scheme(),
             traditional: config.general.traditional() != TraditionalVariant::Off,
             last_traditional: config.general.last_traditional(),

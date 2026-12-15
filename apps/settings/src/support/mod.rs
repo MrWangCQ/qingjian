@@ -30,7 +30,7 @@ pub enum Feature {
     EnglishPunctuation,
     AutoSpace,
     StatusBar,
-    /// Windows 光标上方短暂显示当前中 / 英状态。
+    /// Windows 切换中英时短暂显示当前中 / 英状态提示（屏幕居中或光标上方）。
     CaretIndicator,
     /// macOS 菜单栏的「中 / 英」状态项。
     MenubarIndicator,
@@ -177,7 +177,7 @@ impl Feature {
             Self::AutoSpace => [Yes, Yes, Todo],
             // macOS 看菜单栏图标，Linux 看 Fcitx5 的托盘
             Self::StatusBar => [No, Yes, No],
-            // 光标上方状态提示仅 Windows 端提供
+            // 切换中英时的状态提示浮窗仅 Windows 端提供
             Self::CaretIndicator => [No, Yes, No],
             // 只有 macOS 自己放了一个菜单栏状态项
             Self::MenubarIndicator => [Yes, No, No],
@@ -240,7 +240,7 @@ impl Feature {
             Self::EnglishPunctuation => "英文标点全半角",
             Self::AutoSpace => "中文与英文、数字之间自动加空格",
             Self::StatusBar => "悬浮状态条",
-            Self::CaretIndicator => "光标上方中英文提示",
+            Self::CaretIndicator => "中英文切换提示",
             Self::MenubarIndicator => "菜单栏中 / 英状态项",
             Self::HorizontalGrid => "横排时 ↑ / ↓ 展开成多行",
             Self::GridPageKeys => "横排时翻页键展开成多行",

@@ -330,6 +330,7 @@ impl Router {
         self.engine
             .set_context_memory(config.model.context_memory_seconds);
         let previous = self.config.render_settings();
+        let previous_position = self.config.indicator_position;
         let next = RouterConfig::from(config);
         self.reload_mode(&next);
         let themes_stamp = self.config.themes_stamp;
@@ -344,7 +345,7 @@ impl Router {
             self.candidates.configure(settings);
         }
         self.reconcile_status();
-        if !self.config.caret_indicator {
+        if !self.config.caret_indicator || self.config.indicator_position != previous_position {
             self.hide_caret_indicator();
         }
         self.apply_model_config(&config.model);

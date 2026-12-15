@@ -1,6 +1,8 @@
 //! 「候选窗口」页：外观、主题、排布、渲染引擎、字体与字号、过渡动画、拼音显示位置、悬浮状态条。
 
-use qingjian_platform::{Appearance, CandidateRenderer, FontSize, LayoutMode, PreeditMode};
+use qingjian_platform::{
+    Appearance, CandidateRenderer, FontSize, LayoutMode, ModeIndicatorPosition, PreeditMode,
+};
 use qingjian_render::ThemeLibrary;
 use windows_reactor::*;
 
@@ -144,11 +146,21 @@ pub(crate) fn view(settings: &Settings, context: &mut ViewContext<Settings>) -> 
                 .on_toggled(context.callback(Message::StatusBar)),
         ),
         field(
-            "光标上方中英文提示",
-            "切换中英或刚切进输入框时，在光标上方短暂显示当前中 / 英状态并自动收起，自动适配当前主题。",
+            "中英文切换提示",
+            "切换中英时短暂弹出当前中 / 英状态并自动收起，自动适配当前主题与深浅色。",
             ToggleSwitch::new()
                 .is_on(settings.config.status_bar.caret_indicator)
                 .on_toggled(context.callback(Message::CaretIndicator)),
+        ),
+        field(
+            "提示显示位置",
+            "「屏幕居中」在活动显示器正中显示 macOS 风格毛玻璃提示，全软件通用；「光标上方」贴近输入光标。",
+            mode_combo(
+                &ModeIndicatorPosition::ALL,
+                settings.config.status_bar.indicator_position,
+                ModeIndicatorPosition::zh_label,
+                context.callback(Message::IndicatorPosition),
+            ),
         ),
     ];
     page("候选窗口", StackPanel::new().spacing(16.0).children(rows))

@@ -2,7 +2,8 @@
 
 use qingjian_platform::{
     Appearance, CandidateRenderer, Config, DEFAULT_ENGLISH_CANDIDATES_ON_WINDOWS, EmojiCount,
-    HighlightKeys, LayoutMode, LogLevel, NumpadDigit, PreeditMode, ShiftLetter, UpdateChannel,
+    HighlightKeys, LayoutMode, LogLevel, ModeIndicatorPosition, NumpadDigit, PreeditMode,
+    ShiftLetter, UpdateChannel,
 };
 use qingjian_render::ThemeLibrary;
 use windows_reactor::{
@@ -188,6 +189,13 @@ impl Component for Settings {
             }
             Message::StatusBar(on) => self.save("status_bar", "enabled", on),
             Message::CaretIndicator(on) => self.save("status_bar", "caret_indicator", on),
+            Message::IndicatorPosition(Some(i)) if i < ModeIndicatorPosition::ALL.len() => {
+                self.save(
+                    "status_bar",
+                    "indicator_position",
+                    ModeIndicatorPosition::ALL[i].key(),
+                );
+            }
 
             // 云服务页
             Message::LocalModel(on) => self.save("model", "enabled", on),

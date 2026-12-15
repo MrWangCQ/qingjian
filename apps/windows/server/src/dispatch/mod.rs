@@ -31,7 +31,7 @@ use qingjian_platform::protocol::{
     CaretEdit, ClientMessage, Frame, IndicatorState, InputSettings, ScreenRect, ServerMessage,
     SessionId,
 };
-use qingjian_platform::{LocalModelConfig, LogLevel, SchemeSlot};
+use qingjian_platform::{LocalModelConfig, LogLevel, ModeIndicatorPosition, SchemeSlot};
 use qingjian_render::Mode;
 
 pub use self::candidates::{
@@ -50,7 +50,8 @@ use self::rescore::{ModelLoader, RescoreState};
 pub use self::schemes::find_bundled_schemes;
 use self::session::SessionInfo;
 pub use self::status::{
-    CaretIndicatorView, IndicatorMenu, NoopStatusSink, StatusEvent, StatusSink, StatusView,
+    CaretIndicatorView, IndicatorMenu, IndicatorPlacement, NoopStatusSink, StatusEvent, StatusSink,
+    StatusView,
 };
 use self::translate::Translation;
 
@@ -197,7 +198,10 @@ pub struct Router {
     /// 正在进行的这段组句的按键账；没在组句为 `None`。
     trace: Option<CompositionTrace>,
 
-    /// 当前正显示光标上方中 / 英提示的会话；用来过滤旧会话迟到的隐藏通知。
+    /// 模式提示浮窗是否正在显示（居中模式可能无关联会话，独立记可见态）。
+    caret_indicator_visible: bool,
+
+    /// 当前模式提示归属的会话；用来过滤旧会话迟到的隐藏通知。
     caret_indicator_session: Option<SessionId>,
 }
 
@@ -253,6 +257,7 @@ impl Router {
             surrounding_before: String::new(),
             rescore: RescoreState::default(),
             key_hint: KeyHintState::default(),
+            caret_indicator_visible: false,
             caret_indicator_session: None,
         }
     }
@@ -287,7 +292,8 @@ impl Router {
             reverse_above: self.config.reverse_above,
             tsf_log: self.config.log_level == LogLevel::Debug,
             zhuyin: self.config.zhuyin,
-            caret_indicator: self.config.caret_indicator,
+            caret_indicator: self.config.caret_indicator
+                && self.config.indicator_position == ModeIndicatorPosition::Caret,
         }
     }
 

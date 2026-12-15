@@ -189,10 +189,24 @@ impl Painter {
             .inspect_err(|error| tracing::warn!(%error, "caret indicator render failed"))
             .ok()
     }
+
+    /// 画屏幕居中 macOS 风格毛玻璃模式提示方块。
+    pub(super) fn render_center_mode_hud(
+        &mut self,
+        text: &str,
+        locale: &str,
+        dark: bool,
+        dpi: u32,
+    ) -> Option<Rendered> {
+        self.renderer
+            .render_center_mode_hud(text, locale, &self.theme.with_dark(dark), scale(dpi))
+            .inspect_err(|error| tracing::warn!(%error, "center mode HUD render failed"))
+            .ok()
+    }
 }
 
 /// 系统关了「动画效果」（设置 → 辅助功能 → 视觉效果）：不播过渡。读不到当开着。
-fn reduce_motion() -> bool {
+pub(super) fn reduce_motion() -> bool {
     let mut enabled = windows::core::BOOL(1);
     // SAFETY: SPI_GETCLIENTAREAANIMATION 往 pvParam 写一个 BOOL。
     let ok = unsafe {

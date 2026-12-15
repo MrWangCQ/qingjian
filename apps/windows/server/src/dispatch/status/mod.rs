@@ -13,9 +13,9 @@ mod view;
 use qingjian_core::TraditionalVariant;
 use qingjian_platform::input_indicator::input_indicator;
 use qingjian_platform::protocol::{IndicatorCommand, ScreenRect, SessionId};
-use qingjian_platform::{Config, Scheme};
+use qingjian_platform::{Config, ModeIndicatorPosition, Scheme};
 
-pub use self::caret::CaretIndicatorView;
+pub use self::caret::{CaretIndicatorView, IndicatorPlacement};
 pub use self::event::StatusEvent;
 pub use self::indicator_menu::IndicatorMenu;
 pub use self::sink::{NoopStatusSink, StatusSink};
@@ -37,12 +37,18 @@ impl Router {
         vietnamese: bool,
     ) {
         self.mode_session = Some(session);
-        self.english = english && self.config.english_mode;
-        self.vietnamese_mode = vietnamese && !self.english;
+        let next_english = english && self.config.english_mode;
+        let next_vietnamese = vietnamese && !next_english;
+        let changed = self.english != next_english || self.vietnamese_mode != next_vietnamese;
+        self.english = next_english;
+        self.vietnamese_mode = next_vietnamese;
         self.remember_mode();
         self.note_ime_activity();
         self.ime_active = true;
         self.reconcile_status();
+        if changed {
+            self.show_center_indicator(Some(session));
+        }
     }
 
     /// 有 DLL 来取模式：青简是当前输入法。
@@ -63,9 +69,31 @@ impl Router {
         self.hide_caret_indicator();
     }
 
+    /// 屏幕居中模式提示：仅在切换中英 / 越语时弹出，不随切焦点闪烁。
+    fn show_center_indicator(&mut self, session: Option<SessionId>) {
+        if !self.config.caret_indicator
+            || self.config.indicator_position != ModeIndicatorPosition::Center
+            || self.composing()
+            || self.translation.is_some()
+            || self.panel_open()
+        {
+            return;
+        }
+        self.caret_indicator_visible = true;
+        self.caret_indicator_session = session;
+        self.status.show_caret_indicator(CaretIndicatorView {
+            text: input_indicator(self.english, self.vietnamese_mode).to_owned(),
+            locale: self.glyph_locale(),
+            appearance: self.config.appearance,
+            animations: self.config.animations,
+            placement: IndicatorPlacement::Center,
+        });
+    }
+
     /// 切换中英或切进输入框时，DLL 上报光标真实矩形：在光标上方短暂显示当前中 / 英状态。
     pub(super) fn handle_caret_indicator(&mut self, session: SessionId, rect: ScreenRect) {
         if !self.config.caret_indicator
+            || self.config.indicator_position != ModeIndicatorPosition::Caret
             || self.composing()
             || self.translation.is_some()
             || self.panel_open()
@@ -77,25 +105,29 @@ impl Router {
         if !self.config.english_mode {
             self.english = false;
         }
+        self.caret_indicator_visible = true;
         self.caret_indicator_session = Some(session);
         self.status.show_caret_indicator(CaretIndicatorView {
             text: input_indicator(self.english, self.vietnamese_mode).to_owned(),
             locale: self.glyph_locale(),
             appearance: self.config.appearance,
-            rect,
+            animations: self.config.animations,
+            placement: IndicatorPlacement::Caret(rect),
         });
     }
 
     /// 宿主线程失焦或离开输入框：仅当当前提示属于该会话时收起，避免迟到消息误杀新会话刚弹出的提示。
     pub(super) fn handle_hide_caret_indicator(&mut self, session: SessionId) {
-        if self.caret_indicator_session == Some(session) {
+        if self.caret_indicator_visible && self.caret_indicator_session == Some(session) {
             self.hide_caret_indicator();
         }
     }
 
-    /// 立即收起正在显示的光标上方中 / 英状态提示。
+    /// 立即收起正在显示的中 / 英状态提示。
     pub(super) fn hide_caret_indicator(&mut self) {
-        if self.caret_indicator_session.take().is_some() {
+        if self.caret_indicator_visible {
+            self.caret_indicator_visible = false;
+            self.caret_indicator_session = None;
             self.status.hide_caret_indicator();
         }
     }
@@ -113,6 +145,7 @@ impl Router {
                 self.vietnamese_mode = false;
                 self.remember_mode();
                 tracing::debug!(english = self.english, "status bar toggled input mode");
+                self.show_center_indicator(self.mode_session);
             }
             StatusEvent::SetMode { english } => {
                 if english && !self.config.english_mode {
@@ -124,6 +157,7 @@ impl Router {
                     self.vietnamese_mode = false;
                     self.remember_mode();
                     tracing::debug!(english, "indicator menu set input mode");
+                    self.show_center_indicator(self.mode_session);
                 }
             }
             StatusEvent::TogglePunctuation => {

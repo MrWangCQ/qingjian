@@ -10,12 +10,13 @@ pub use qingjian_platform::protocol::{
     ServerMessage, SessionId,
 };
 pub use qingjian_platform::{
-    AppsConfig, DEFAULT_ENGLISH_CANDIDATES_ON_WINDOWS, HighlightKeys, PreeditMode, Scheme,
+    AppsConfig, DEFAULT_ENGLISH_CANDIDATES_ON_WINDOWS, HighlightKeys, ModeIndicatorPosition,
+    PreeditMode, Scheme,
 };
 pub use qingjian_render::Mode;
 pub use qingjian_windows_server::dispatch::{
-    CandidateMenu, CandidateMouse, CandidateSink, CaretIndicatorView, KeyHintContent, KeyHintView,
-    PanelFrame, RenderSettings, StatusEvent, StatusSink, StatusView,
+    CandidateMenu, CandidateMouse, CandidateSink, CaretIndicatorView, IndicatorPlacement,
+    KeyHintContent, KeyHintView, PanelFrame, RenderSettings, StatusEvent, StatusSink, StatusView,
 };
 pub use qingjian_windows_server::{AssemblySpec, Router, RouterConfig, assembly};
 
@@ -239,8 +240,8 @@ pub fn preedit(frame: &Frame) -> String {
     frame.preedit.iter().map(|s| s.text.as_str()).collect()
 }
 
-/// 光标上方提示的一次调用记录：`Some((文字, 光标矩形))` 是显示、`None` 是收起。
-pub type CaretCall = Option<(String, ScreenRect)>;
+/// 模式提示浮窗的一次调用记录：`Some((文字, 摆放方式))` 是显示、`None` 是收起。
+pub type CaretCall = Option<(String, IndicatorPlacement)>;
 
 /// 记录状态条与光标上方提示的调用：`Some(...)` 是显示、`None` 是收起。
 #[derive(Clone, Default)]
@@ -277,7 +278,7 @@ impl StatusSink for RecordingStatus {
         self.caret
             .lock()
             .unwrap()
-            .push(Some((view.text, view.rect)));
+            .push(Some((view.text, view.placement)));
     }
 
     fn hide_caret_indicator(&self) {

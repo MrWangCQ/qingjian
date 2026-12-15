@@ -4,7 +4,9 @@ use bamboo_slip::taffy::{FlexDirection, NodeId, Style};
 use bamboo_slip::{
     Branch, Checkbox, RenderError, SettingRow, TextField, Ui, Visual, group, section_title,
 };
-use qingjian_platform::{DEFAULT_ENGLISH_CANDIDATES_ON, ShiftLetter, SwitchKey, ThirdInputMethod};
+use qingjian_platform::{
+    DEFAULT_ENGLISH_CANDIDATES_ON, ModeIndicatorPosition, ShiftLetter, SwitchKey, ThirdInputMethod,
+};
 
 use crate::i18n::tr;
 use crate::message::{FieldId, Message, Popup};
@@ -12,7 +14,9 @@ use crate::support::{Feature, Platform};
 use crate::view::Page;
 use crate::view::parts::actions::with_notice;
 use crate::view::parts::branch::{branch, nested};
-use crate::view::parts::controls::{choice, percent_slider, select, switch, toggle, toggle_info};
+use crate::view::parts::controls::{
+    choice, percent_slider, pick, select, switch, toggle, toggle_info,
+};
 use crate::view::parts::menus::third_input_label;
 
 /// 全角 / 半角两档，配置里是布尔。
@@ -177,7 +181,7 @@ pub fn language(ui: &mut Ui<Message>, page: &Page) -> Result<Vec<NodeId>, Render
             })?);
         }
         if Feature::CaretIndicator.here() {
-            rows.push(Branch::leaf(toggle_info(
+            let indicator = toggle_info(
                 ui,
                 page,
                 tr("language.caret_indicator"),
@@ -185,7 +189,36 @@ pub fn language(ui: &mut Ui<Message>, page: &Page) -> Result<Vec<NodeId>, Render
                 ("status_bar", "caret_indicator"),
                 config.status_bar.caret_indicator,
                 false,
-            )?));
+            )?;
+            rows.push(branch(ui, page, "caret-indicator", indicator, |ui| {
+                let labels = [
+                    tr("language.caret_indicator_center"),
+                    tr("language.caret_indicator_caret"),
+                ];
+                let selected = ModeIndicatorPosition::ALL
+                    .iter()
+                    .position(|value| *value == config.status_bar.indicator_position)
+                    .unwrap_or(0);
+                let control = pick(
+                    ui,
+                    page,
+                    "indicator-position",
+                    (&labels, selected),
+                    !config.status_bar.caret_indicator,
+                    |index| {
+                        Message::set(
+                            "status_bar",
+                            "indicator_position",
+                            ModeIndicatorPosition::ALL[index].key(),
+                        )
+                    },
+                )?;
+                Ok(vec![
+                    SettingRow::new(tr("language.caret_indicator_position"))
+                        .control(control)
+                        .build(ui, theme)?,
+                ])
+            })?);
         }
         out.push(section_title(ui, theme, tr("language.section_status_bar"))?);
         out.push(nested(ui, page, rows)?);

@@ -81,7 +81,7 @@ pub use quick_select::QuickSelectKeys;
 pub use scheme::{Scheme, scheme_label, scheme_name};
 pub use shift_letter::ShiftLetter;
 pub use shortcut::ShortcutConfig;
-pub use status_bar::StatusBarConfig;
+pub use status_bar::{ModeIndicatorPosition, StatusBarConfig};
 pub use switch_key::{SwitchKey, SwitchKeys};
 pub use third_input_method::ThirdInputMethod;
 pub use transfer::{export_settings, import_settings};
@@ -540,6 +540,10 @@ enabled = false
 # y = 0
 # 大小（百分比，60–150）；不跟候选字号走
 size = 100
+# 切换中英时短暂显示当前中 / 英状态提示（Windows）；自动适配当前主题与深浅色
+caret_indicator = true
+# 模式提示显示位置：center 屏幕居中（macOS 风格毛玻璃，缺省）/ caret 光标上方
+indicator_position = "center"
 
 [clipboard]
 # 青简剪贴板（实验功能，Windows）：记录复制过的内容，按快捷键从屏幕一边弹出面板。默认关
